@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hemkassan</title>
+<meta name="description" content="Hushållets kassabok: inkomster, utgifter och budget per månad.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hemkassan">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#4fb3e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#123250" media="(prefers-color-scheme: dark)">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--mute:light-dark(#5b6b80,#93a6bb);
+--line:light-dark(#dde6ee,#1f3248);--card:light-dark(#f4f8fb,#102033);
+--sky:#4fb3e8;--band:light-dark(#4fb3e8,#123250);--bandink:light-dark(#10223a,#e8f1f8);
+--over:#ff7a1a;--warn:light-dark(#c98a00,#f5c04a);--ok:light-dark(#1d7fb8,#4fb3e8);--inc:light-dark(#127a52,#4fd39a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:ui-rounded,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h2{font-size:20px;margin-bottom:12px}
+.band{padding:clamp(20px,3.5vw,44px) max(5vw,16px)}
+.top{background:var(--band);color:var(--bandink)}
+.wrap{max-width:1240px;margin:0 auto}
+.mnav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mnav h1{font-size:clamp(26px,4vw,40px);min-width:9ch}
+.figs{display:flex;flex-wrap:wrap;gap:clamp(20px,5vw,64px);align-items:flex-end;margin-top:20px}
+.fig1 .lab{font-size:14px;opacity:.8}
+.big{font-size:clamp(40px,7vw,64px);white-space:nowrap}
+.mid{font:600 24px/1.1 ui-rounded,system-ui,sans-serif;white-space:nowrap}
+.top .neg{color:light-dark(#9a3a00,var(--over))}
+.status{font-size:13px;margin-top:14px;opacity:.85}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+button.ico,button.ghost{background:transparent;border-color:color-mix(in srgb,currentColor 35%,transparent)}
+button.ico{width:44px;padding:0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+input,select{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);width:100%}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.grid{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border-radius:14px;padding:18px;margin-bottom:20px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:10px}
+.f{margin-bottom:10px}
+.seg{display:grid;grid-template-columns:1fr 1fr;margin-bottom:12px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.err{color:var(--over);font-size:14px;min-height:1.4em}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.head h2{margin:0}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.tools input{flex:2 1 180px;width:auto}.tools select{flex:1 1 140px;width:auto}
+ul.tx{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.tx li{display:grid;grid-template-columns:44px minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.tx li.ed{background:color-mix(in srgb,var(--sky) 14%,transparent)}
+.tx li.empty{display:block;color:var(--mute);padding:24px 0}
+.tx .d{font:600 20px/1 ui-rounded,system-ui,sans-serif;text-align:center}
+.tx .d small{display:block;font:500 11px system-ui,sans-serif;color:var(--mute)}
+.tx .m{cursor:pointer;background:none;border:0;text-align:left;padding:0;min-height:44px}
+.tx .c{font-weight:600}.tx .n{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
+.tx .a{font-weight:600;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.tx .a.in{color:var(--inc)}
+.tx .x{border:0;background:transparent;color:var(--mute);font-size:20px}
+.bud{margin-bottom:12px}
+.bud .h{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+.bud .h span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--ok);border-radius:5px}
+.bar i.caution{background:var(--warn)}.bar i.over{background:var(--over)}
+.bud .o{color:var(--over);font-size:13px;font-weight:600}
+.be{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;align-items:center;margin-bottom:6px;font-size:15px}
+.be label{margin:0;color:inherit;font-size:15px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:6px 6px 6px 16px;border-radius:12px;display:flex;gap:12px;align-items:center;box-shadow:0 6px 24px #0003;max-width:calc(100vw - 32px)}
+.toast button{background:var(--sky);color:#10223a;border:0;font-weight:600}
+.toast[hidden]{display:none}
+textarea{width:100%;min-height:120px;font:13px ui-monospace,monospace;margin-top:8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px}
+.small{font-size:13px;color:var(--mute)}
+summary{cursor:pointer;font-weight:600;min-height:28px}
+.top{padding-top:max(clamp(20px,3.5vw,44px),env(safe-area-inset-top))}
+.band{padding-left:max(5vw,16px,env(safe-area-inset-left));padding-right:max(5vw,16px,env(safe-area-inset-right))}
+main.band{padding-bottom:max(clamp(20px,3.5vw,44px),calc(env(safe-area-inset-bottom) + 72px))}
+.toast{bottom:max(20px,env(safe-area-inset-bottom))}
+html{-webkit-text-size-adjust:100%}
+@media(prefers-reduced-motion:no-preference){.bar i{transition:width .4s ease}}
+</style>
+</head>
+<body>
+<header class="top band">
+  <div class="wrap">
+    <div class="mnav">
+      <button class="ico" id="prev" aria-label="Föregående månad">‹</button>
+      <h1 id="mlabel">—</h1>
+      <button class="ico" id="next" aria-label="Nästa månad">›</button>
+      <button class="ghost" id="today">Denna månad</button>
+    </div>
+    <div class="figs">
+      <div class="fig1"><div class="lab">Saldo</div><div class="big" id="bal">—</div></div>
+      <div class="fig1"><div class="lab">Inkomster</div><div class="mid" id="inc">—</div></div>
+      <div class="fig1"><div class="lab">Utgifter</div><div class="mid" id="exp">—</div></div>
+    </div>
+    <div class="status" id="status" role="status">Laddar din kassabok…</div>
+  </div>
+</header>
+
+<main class="band"><div class="wrap grid">
+  <section>
+    <form class="card" id="form" novalidate>
+      <h2 id="ftitle">Ny post</h2>
+      <div class="seg" role="group" aria-label="Typ">
+        <button type="button" data-t="expense" aria-pressed="true">Utgift</button>
+        <button type="button" data-t="income" aria-pressed="false">Inkomst</button>
+      </div>
+      <div class="row2">
+        <div><label for="amt">Belopp</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
+        <div><label for="date">Datum</label><input id="date" type="date"></div>
+      </div>
+      <div class="f"><label for="cat">Kategori</label><select id="cat"></select></div>
+      <div class="f"><label for="note">Anteckning (valfritt)</label><input id="note" maxlength="120" placeholder="t.ex. Veckohandling"></div>
+      <div class="err" id="ferr" role="alert"></div>
+      <div class="acts"><button class="pri" id="save" type="submit" disabled>Spara</button><button type="button" id="cancel" hidden>Avbryt</button></div>
+    </form>
+
+    <section class="card">
+      <div class="head"><h2>Budget</h2><button id="bedit" type="button">Ändra budget</button></div>
+      <div id="budgets"></div>
+    </section>
+
+    <details class="card">
+      <summary>Inställningar</summary>
+      <div class="f" style="margin-top:12px"><label for="cur">Valuta</label><input id="cur" maxlength="4" style="max-width:120px"></div>
+      <div class="err" id="curerr"></div>
+      <label for="ncname">Lägg till kategori</label>
+      <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
+      <button type="button" id="ncadd">Lägg till</button>
+      <div class="err" id="ncerr"></div>
+    </details>
+  </section>
+
+  <section>
+    <div class="head"><h2>Poster</h2></div>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Sök anteckning eller kategori" aria-label="Sök">
+      <select id="fcat" aria-label="Filtrera på kategori"></select>
+      <button type="button" id="csv">Kopiera CSV</button>
+    </div>
+    <div id="csvbox"></div>
+    <ul class="tx" id="list"></ul>
+  </section>
+</div></main>
+
+<div class="toast" id="toast" hidden><span id="tmsg"></span><button type="button" id="undo">Ångra</button></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
