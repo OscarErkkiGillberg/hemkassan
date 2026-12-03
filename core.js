@@ -66,7 +66,7 @@ function defaultSettings() {
 function settingsFrom(d) {
   const s = defaultSettings();
   if (!d || typeof d !== 'object') return s;
-  if (typeof d.currency === 'string' && d.currency.trim()) s.currency = d.currency.trim().slice(0, 4);
+  if (typeof d.currency === 'string' && d.currency.trim()) s.currency = d.currency.trim().slice(0, 10);
   if (d.budgets && typeof d.budgets === 'object')
     for (const [k, v] of Object.entries(d.budgets)) if (Number.isSafeInteger(v) && v > 0) s.budgets[k] = v;
   if (d.categories && typeof d.categories === 'object')
@@ -122,7 +122,7 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
 
 function setCurrency(settings, cur) {
   cur = String(cur || '').trim();
-  if (!cur || cur.length > 4) throw new ValidationError('Valutan ska vara 1–4 tecken, t.ex. kr.');
+  if (!cur || cur.length > 10) throw new ValidationError('Valutan ska vara 1–10 tecken, t.ex. kr.');
   return {...settings, currency: cur};
 }
 
