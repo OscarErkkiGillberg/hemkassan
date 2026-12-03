@@ -476,7 +476,10 @@ async function sync() {
       if (rows.length < 1000 || rows[rows.length - 1].server_updated_at === from) break;
       from = rows[rows.length - 1].server_updated_at;
     }
-    if (!D.pending.length) retireOldData();
+    if (!D.pending.length) { // AC-11.3 (v1.4.1): everything is confirmed in the cloud -> drop old device copies
+      retireOldData();
+      try { localStorage.removeItem(V1_BACKUP); } catch (e) {}
+    }
     saveLocal(); syncState = 'synced';
   } catch (err) {
     if (isNetErr(err)) syncState = 'offline';
