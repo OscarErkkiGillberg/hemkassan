@@ -83,7 +83,7 @@ function setStatus() {
 
 /* ---------- main app ---------- */
 let month = HK.currentMonth(), type = 'expense', editId = null, editBud = false, lastDel = null, undoT = null;
-const money = c => HK.formatMoney(c, S.currency);
+const money = c => HK.formatMoney(c); // always kr (v1.3.2)
 const monthTx = () => HK.inMonth(visibleTx(), month);
 
 function render() {
@@ -95,7 +95,6 @@ function render() {
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
   $('#sav').textContent = money(T.saving); // AC-13.1: this month's savings
-  if (document.activeElement !== $('#cur')) $('#cur').value = S.currency;
   renderCats(); renderList(mt); renderBudgets(mt); renderHousehold(); setStatus();
 }
 
@@ -229,12 +228,6 @@ $('#ncadd').onclick = () => {
   try { next = HK.addCategory(S, $('#nctype').value, $('#ncname').value); }
   catch (err) { $('#ncerr').textContent = err.message; return; }
   $('#ncname').value = ''; $('#ncerr').textContent = ''; putSettings(next);
-};
-$('#cur').onchange = () => {
-  let next;
-  try { next = HK.setCurrency(S, $('#cur').value); $('#curerr').textContent = ''; }
-  catch (err) { $('#curerr').textContent = err.message; return; }
-  if (next.currency !== S.currency) putSettings(next);
 };
 
 /* ---------- FR-10 CSV export ---------- */

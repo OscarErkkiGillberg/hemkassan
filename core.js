@@ -66,7 +66,7 @@ function defaultSettings() {
 function settingsFrom(d) {
   const s = defaultSettings();
   if (!d || typeof d !== 'object') return s;
-  if (typeof d.currency === 'string' && d.currency.trim()) s.currency = d.currency.trim().slice(0, 10);
+  // v1.3.2: currency is always kr; any stored value is ignored.
   if (d.budgets && typeof d.budgets === 'object')
     for (const [k, v] of Object.entries(d.budgets)) if (Number.isSafeInteger(v) && v > 0) s.budgets[k] = v;
   if (d.categories && typeof d.categories === 'object')
@@ -120,11 +120,6 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
   return out;
 }
 
-function setCurrency(settings, cur) {
-  cur = String(cur || '').trim();
-  if (!cur || cur.length > 10) throw new ValidationError('Valutan ska vara 1–10 tecken, t.ex. kr.');
-  return {...settings, currency: cur};
-}
 
 /* ---------- month view (FR-3 .. FR-8) ---------- */
 
@@ -172,7 +167,7 @@ function toCsv(txs) {
 }
 
 const HK = {DEFAULT_CATEGORIES, TYPES, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
-  currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets, setCurrency,
+  currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, filterList, toCsv};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;
 })(typeof self !== 'undefined' ? self : this);
