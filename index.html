@@ -88,10 +88,68 @@ summary{cursor:pointer;font-weight:600;min-height:28px}
 main.band{padding-bottom:max(clamp(20px,3.5vw,44px),calc(env(safe-area-inset-bottom) + 72px))}
 .toast{bottom:max(20px,env(safe-area-inset-bottom))}
 html{-webkit-text-size-adjust:100%}
+[hidden]{display:none!important}
+.gate{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;background:var(--band);color:var(--bandink);padding:max(40px,env(safe-area-inset-top)) 16px 40px}
+.gatebox{width:100%;max-width:420px;background:var(--bg);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 10px 40px #0002}
+.gatebox h1{font-size:34px;margin-bottom:4px}.gatebox h2{font-size:18px;margin:0 0 8px}
+.gatebox .card{background:var(--card);margin:16px 0 0}
+.gatebox form .f,.gatebox .f{margin-bottom:12px}
+button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--ok);text-decoration:underline}
+.ok{color:var(--inc);font-size:14px;min-height:1.4em}
+.code{font:600 24px/1.2 ui-monospace,monospace;letter-spacing:.06em;user-select:all}
 @media(prefers-reduced-motion:no-preference){.bar i{transition:width .4s ease}}
 </style>
 </head>
 <body>
+<section id="authview" class="gate" hidden>
+  <div class="gatebox">
+    <h1>Hemkassan</h1>
+    <p class="small">Hushållets gemensamma kassabok.</p>
+    <div class="seg" role="group" aria-label="Konto">
+      <button type="button" data-mode="login" aria-pressed="true">Logga in</button>
+      <button type="button" data-mode="signup" aria-pressed="false">Skapa konto</button>
+    </div>
+    <form id="authform" novalidate>
+      <div class="f"><label for="authemail">E-post</label><input id="authemail" type="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false"></div>
+      <div class="f"><label for="authpw">Lösenord</label><input id="authpw" type="password" autocomplete="current-password" minlength="6"></div>
+      <div class="err" id="autherr" role="alert"></div>
+      <div class="acts"><button class="pri" id="authsubmit" type="submit">Logga in</button><button type="button" class="link" id="forgot">Glömt lösenord?</button></div>
+    </form>
+    <p class="ok" id="authmsg" role="status"></p>
+  </div>
+</section>
+
+<section id="pwview" class="gate" hidden>
+  <div class="gatebox">
+    <h1>Nytt lösenord</h1>
+    <form id="pwform" novalidate>
+      <div class="f"><label for="newpw">Välj ett nytt lösenord (minst 6 tecken)</label><input id="newpw" type="password" autocomplete="new-password" minlength="6"></div>
+      <div class="err" id="pwerr" role="alert"></div>
+      <button class="pri" type="submit">Spara lösenord</button>
+    </form>
+  </div>
+</section>
+
+<section id="setupview" class="gate" hidden>
+  <div class="gatebox">
+    <h1>Välkommen</h1>
+    <p class="small">Inloggad som <span id="setupemail"></span>. Skapa ert hushåll, eller gå med i det din partner redan har skapat.</p>
+    <div class="card">
+      <h2>Skapa ett hushåll</h2>
+      <div class="f"><label for="hhnewname">Namn</label><input id="hhnewname" maxlength="60" placeholder="Vårt hushåll"></div>
+      <button class="pri" type="button" id="hhcreate">Skapa hushåll</button>
+    </div>
+    <div class="card">
+      <h2>Gå med i ett hushåll</h2>
+      <div class="f"><label for="hhjoincode">Kod från din partner</label><input id="hhjoincode" maxlength="20" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
+      <button class="pri" type="button" id="hhjoin">Gå med</button>
+    </div>
+    <div class="err" id="setuperr" role="alert" style="margin-top:12px"></div>
+    <button type="button" class="link" id="setuplogout">Logga ut</button>
+  </div>
+</section>
+
+<div id="appview" hidden>
 <header class="top band">
   <div class="wrap">
     <div class="mnav">
@@ -124,7 +182,7 @@ html{-webkit-text-size-adjust:100%}
       <div class="f"><label for="cat">Kategori</label><select id="cat"></select></div>
       <div class="f"><label for="note">Anteckning (valfritt)</label><input id="note" maxlength="120" placeholder="t.ex. Veckohandling"></div>
       <div class="err" id="ferr" role="alert"></div>
-      <div class="acts"><button class="pri" id="save" type="submit" disabled>Spara</button><button type="button" id="cancel" hidden>Avbryt</button></div>
+      <div class="acts"><button class="pri" id="save" type="submit">Spara</button><button type="button" id="cancel" hidden>Avbryt</button></div>
     </form>
 
     <section class="card">
@@ -141,6 +199,17 @@ html{-webkit-text-size-adjust:100%}
       <button type="button" id="ncadd">Lägg till</button>
       <div class="err" id="ncerr"></div>
     </details>
+
+    <section class="card" id="hhbox" hidden>
+      <div class="head"><h2>Hushåll</h2><button type="button" id="hhrename">Byt namn</button></div>
+      <p style="margin:0"><b id="hhname"></b> <span class="small" id="hhmembers"></span></p>
+      <div id="hhinvite">
+        <p class="small" style="margin-bottom:4px">Ge den här koden till din partner. Hen skapar ett konto i Hemkassan och väljer <b>Gå med i ett hushåll</b>.</p>
+        <div class="code" id="hhcode"></div>
+      </div>
+      <p class="small">Inloggad som <span id="hhwho"></span></p>
+      <button type="button" id="logout">Logga ut</button>
+    </section>
   </section>
 
   <section>
@@ -154,9 +223,13 @@ html{-webkit-text-size-adjust:100%}
     <ul class="tx" id="list"></ul>
   </section>
 </div></main>
+</div>
 
 <div class="toast" id="toast" hidden><span id="tmsg"></span><button type="button" id="undo">Ångra</button></div>
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
 <script src="core.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,38 +1,93 @@
-// Hemkassan web app UI. Rules come from core.js; data is stored on this device only (FR-9).
+// Hemkassan web app v1.2. Rules: core.js. Sync rules: sync.js. Data: Supabase (shared household)
+// with an offline copy on the device; falls back to device-only storage when config.js is empty.
 'use strict';
 {
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); // NFR-3
 const L = 'sv-SE'; // NFR-5
-const KEY = 'hemkassan.v1';
+const CFG = self.HEMKASSAN_CONFIG || {};
+const CLOUD = !!(CFG.supabaseUrl && CFG.supabaseAnonKey && self.supabase);
+const V1 = 'hemkassan.v1', V1_BACKUP = 'hemkassan.v1.backup', V2 = 'hemkassan.v2';
 
-/* ---------- FR-9 storage: this device only ---------- */
-let S = HK.defaultSettings(), TX = [], storageOk = true;
-function loadData() {
-  try {
-    const d = JSON.parse(localStorage.getItem(KEY)) || {};
+/* =====================================================================
+   State. TXM = id -> transaction (including deleted markers in cloud mode).
+   ===================================================================== */
+let S = HK.defaultSettings(), TXM = {};
+let D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(),
+         pending: [], pendingSettings: false, cursor: null};
+let storageOk = true;
+
+function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+function loadLocal() {
+  if (CLOUD) {
+    const d = readJSON(V2);
+    if (d && d.userId) {
+      D = {...D, ...d, pending: Array.isArray(d.pending) ? d.pending : []};
+      S = HK.settingsFrom(d.settings); TXM = d.txs && typeof d.txs === 'object' ? d.txs : {};
+    }
+  } else {
+    const d = readJSON(V1) || {};
     S = HK.settingsFrom(d.settings);
-    TX = Array.isArray(d.txs) ? d.txs.filter(t => t && t.id && HK.validDate(t.date) && Number.isSafeInteger(t.amount)) : [];
+    TXM = Object.fromEntries((Array.isArray(d.txs) ? d.txs : []).filter(t => t && t.id).map(t => [t.id, t]));
+  }
+}
+function saveLocal() {
+  try {
+    if (CLOUD) localStorage.setItem(V2, JSON.stringify({...D, settings: S, txs: TXM}));
+    else localStorage.setItem(V1, JSON.stringify({settings: S, txs: visibleTx()}));
+    storageOk = true;
   } catch (e) { storageOk = false; }
 }
-function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify({settings: S, txs: TX})); storageOk = true; }
-  catch (e) { storageOk = false; }
-  setStatus();
+const visibleTx = () => Object.values(TXM).filter(t => !t.deleted);
+
+/* ---------- local changes (each one is saved, shown, then synced) ---------- */
+function changed() { saveLocal(); render(); scheduleSync(); }
+function markPending(id) { if (CLOUD && !D.pending.includes(id)) D.pending.push(id); }
+function putTx(t) {
+  const prev = TXM[t.id];
+  TXM[t.id] = SYNC.stamp({...t, deleted: false}, prev);
+  markPending(t.id); changed();
 }
-function setStatus() {
-  $('#status').textContent = storageOk
-    ? 'Sparas automatiskt på den här enheten · bara synligt för dig'
-    : 'Kunde inte spara – webbläsaren tillåter inte lagring (privat läge?).';
+function removeTx(id) {
+  const prev = TXM[id]; if (!prev) return;
+  if (CLOUD) { TXM[id] = SYNC.stamp({...prev, deleted: true}, prev); markPending(id); }
+  else delete TXM[id];
+  changed();
+}
+function putSettings(next) {
+  S = next;
+  D.settingsAt = new Date(Math.max(Date.now(), Date.parse(D.settingsAt) + 1 || 0)).toISOString();
+  D.pendingSettings = CLOUD; changed();
 }
 
-/* ---------- state ---------- */
+/* =====================================================================
+   Views
+   ===================================================================== */
+function show(view) {
+  for (const v of ['authview', 'pwview', 'setupview', 'appview']) $('#' + v).hidden = v !== view;
+}
+
+/* ---------- status line (AC-9.2, AC-12.4) ---------- */
+let syncState = 'idle', syncErr = '';
+function setStatus() {
+  const n = D.pending.length + (D.pendingSettings ? 1 : 0);
+  let t;
+  if (!storageOk) t = 'Kunde inte spara på enheten – webbläsaren tillåter inte lagring (privat läge?).';
+  else if (!CLOUD) t = 'Sparas automatiskt på den här enheten · bara synligt för dig';
+  else if (syncState === 'offline') t = n ? `Offline – ${n} ${n === 1 ? 'ändring väntar' : 'ändringar väntar'} på att synkas` : 'Offline – allt är sparat på enheten';
+  else if (syncState === 'syncing') t = 'Synkar…';
+  else if (syncState === 'error') t = `Kunde inte synka (${syncErr}) – försöker igen snart`;
+  else t = `Synkad · ${D.household ? D.household.name : ''}` + (n ? ` · ${n} väntar` : '');
+  $('#status').textContent = t;
+}
+
+/* ---------- main app ---------- */
 let month = HK.currentMonth(), type = 'expense', editId = null, editBud = false, lastDel = null, undoT = null;
 const money = c => HK.formatMoney(c, S.currency);
-const monthTx = () => HK.inMonth(TX, month);
+const monthTx = () => HK.inMonth(visibleTx(), month);
 
-/* ---------- rendering ---------- */
 function render() {
+  if ($('#appview').hidden) return;
   const [y, m] = month.split('-').map(Number);
   const ml = new Date(y, m - 1, 1).toLocaleDateString(L, {month: 'long', year: 'numeric'});
   $('#mlabel').textContent = ml.charAt(0).toUpperCase() + ml.slice(1); // FR-3
@@ -40,7 +95,7 @@ function render() {
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
   if (document.activeElement !== $('#cur')) $('#cur').value = S.currency;
-  renderCats(); renderList(mt); renderBudgets(mt);
+  renderCats(); renderList(mt); renderBudgets(mt); renderHousehold(); setStatus();
 }
 
 function renderCats() {
@@ -69,6 +124,7 @@ function renderList(mt = monthTx()) { // AC-3.2, FR-8
 function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
   const box = $('#budgets');
   if (editBud) {
+    if (box.querySelector('#bsave')) return; // don't wipe what the user is typing when a sync arrives
     box.innerHTML = S.categories.expense.map((c, i) =>
       `<div class="be"><label for="b${i}">${esc(c)}</label><input id="b${i}" data-cat="${esc(c)}" inputmode="decimal" placeholder="Ingen budget" value="${S.budgets[c] ? HK.centsToInput(S.budgets[c]) : ''}"></div>`).join('')
       + `<div class="err" id="berr" role="alert"></div><div class="acts"><button class="pri" id="bsave" type="button">Spara budget</button><button id="bcancel" type="button">Avbryt</button></div>`;
@@ -82,10 +138,22 @@ function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
       ${r.status === 'over' ? `<div class="o">${esc(money(r.over))} över budget</div>` : ''}</div>`).join('');
 }
 
+function renderHousehold() {
+  const box = $('#hhbox');
+  if (!CLOUD || !D.household) { box.hidden = true; return; }
+  box.hidden = false;
+  $('#hhname').textContent = D.household.name;
+  $('#hhwho').textContent = D.email;
+  const full = D.members >= 2;
+  $('#hhinvite').hidden = full;
+  $('#hhcode').textContent = D.household.joinCode || '';
+  $('#hhmembers').textContent = D.members ? `${D.members} av 2 medlemmar` : '';
+}
+
 /* ---------- FR-1 / FR-2 form ---------- */
 function setType(t) {
   type = t;
-  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  document.querySelectorAll('#form .seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
   renderCats();
 }
 function resetForm(full) {
@@ -93,11 +161,11 @@ function resetForm(full) {
   $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true;
   if (full) $('#date').value = HK.ymd(new Date());
 }
-document.querySelectorAll('.seg button').forEach(b => b.onclick = () => setType(b.dataset.t));
+document.querySelectorAll('#form .seg button').forEach(b => b.onclick = () => setType(b.dataset.t));
 
 $('#form').onsubmit = e => {
   e.preventDefault();
-  const existing = editId ? TX.find(t => t.id === editId) : null;
+  const existing = editId ? TXM[editId] : null;
   let t;
   try {
     t = HK.validateTransaction({id: editId || undefined, type, amount: $('#amt').value, date: $('#date').value,
@@ -106,33 +174,32 @@ $('#form').onsubmit = e => {
     if (!(err instanceof HK.ValidationError)) throw err;
     $('#ferr').textContent = err.message; $('#amt').focus(); return; // AC-1.1
   }
-  TX = TX.filter(x => x.id !== t.id).concat(t); persist(); // AC-2.1 same id
   if (t.date.slice(0, 7) !== month) month = t.date.slice(0, 7);
-  resetForm(false); render(); $('#amt').focus(); // AC-1.2 keeps date, type, category
+  resetForm(false); putTx(t); $('#amt').focus(); // AC-1.2, AC-2.1 same id
 };
 $('#cancel').onclick = () => { resetForm(true); render(); };
 
 $('#list').onclick = e => {
   const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
   if (ed) { // AC-2.1
-    const t = TX.find(x => x.id === ed.dataset.edit); if (!t) return;
+    const t = TXM[ed.dataset.edit]; if (!t || t.deleted) return;
     editId = t.id; setType(t.type);
     $('#amt').value = HK.centsToInput(t.amount); $('#date').value = t.date; $('#cat').value = t.category; $('#note').value = t.note || '';
     $('#ftitle').textContent = 'Ändra post'; $('#cancel').hidden = false; $('#ferr').textContent = '';
     render(); $('#form').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#amt').focus({preventScroll: true});
   }
   if (del) { // AC-2.2
-    const t = TX.find(x => x.id === del.dataset.del); if (!t) return;
+    const t = TXM[del.dataset.del]; if (!t || t.deleted) return;
     if (editId === t.id) resetForm(true);
-    TX = TX.filter(x => x.id !== t.id); persist(); lastDel = t;
+    lastDel = {...t};
+    removeTx(t.id);
     $('#tmsg').textContent = `Tog bort ${t.category} ${money(t.amount)}`; $('#toast').hidden = false;
     clearTimeout(undoT); undoT = setTimeout(() => { $('#toast').hidden = true; lastDel = null; }, 6000);
-    render();
   }
 };
 $('#undo').onclick = () => {
   clearTimeout(undoT); $('#toast').hidden = true;
-  if (lastDel) { TX = TX.filter(x => x.id !== lastDel.id).concat(lastDel); lastDel = null; persist(); render(); }
+  if (lastDel) { const t = lastDel; lastDel = null; putTx(t); }
 };
 
 /* ---------- FR-3 month nav, FR-8 filters ---------- */
@@ -149,21 +216,24 @@ $('#budgets').onclick = e => {
   if (e.target.id === 'bsave') {
     const raw = {};
     document.querySelectorAll('#budgets input').forEach(i => { raw[i.dataset.cat] = i.value; });
-    try { S = {...S, budgets: HK.parseBudgets(raw, S)}; } catch (err) { $('#berr').textContent = err.message; return; } // AC-6.3
-    editBud = false; persist(); render();
+    let budgets;
+    try { budgets = HK.parseBudgets(raw, S); } catch (err) { $('#berr').textContent = err.message; return; } // AC-6.3
+    editBud = false; putSettings({...S, budgets});
   }
 };
 
 /* ---------- FR-7 categories, settings ---------- */
 $('#ncadd').onclick = () => {
-  try { S = HK.addCategory(S, $('#nctype').value, $('#ncname').value); }
+  let next;
+  try { next = HK.addCategory(S, $('#nctype').value, $('#ncname').value); }
   catch (err) { $('#ncerr').textContent = err.message; return; }
-  $('#ncname').value = ''; $('#ncerr').textContent = ''; persist(); render();
+  $('#ncname').value = ''; $('#ncerr').textContent = ''; putSettings(next);
 };
 $('#cur').onchange = () => {
-  try { S = HK.setCurrency(S, $('#cur').value); $('#curerr').textContent = ''; }
+  let next;
+  try { next = HK.setCurrency(S, $('#cur').value); $('#curerr').textContent = ''; }
   catch (err) { $('#curerr').textContent = err.message; return; }
-  persist(); render();
+  if (next.currency !== S.currency) putSettings(next);
 };
 
 /* ---------- FR-10 CSV export ---------- */
@@ -178,13 +248,236 @@ $('#csv').onclick = async () => {
   }
 };
 
-/* ---------- start ---------- */
-loadData();
-$('#date').value = HK.ymd(new Date());
-setStatus(); render();
+/* =====================================================================
+   Cloud: login (FR-11), household (FR-11), sync (FR-12)
+   ===================================================================== */
+let sb = null, channel = null, syncing = false, syncAgain = false, syncTimer = null;
+const here = () => location.origin + location.pathname;
+const isNetErr = e => !navigator.onLine || /fetch|network|Failed to|Load failed/i.test(String(e && e.message || e));
+
+/* ---------- login screen ---------- */
+let authMode = 'login';
+function setAuthMode(m) {
+  authMode = m;
+  document.querySelectorAll('#authview .seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  $('#authsubmit').textContent = m === 'login' ? 'Logga in' : 'Skapa konto';
+  $('#authpw').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  $('#autherr').textContent = '';
+}
+document.querySelectorAll('#authview .seg button').forEach(b => b.onclick = () => setAuthMode(b.dataset.mode));
+
+$('#authform').onsubmit = async e => {
+  e.preventDefault();
+  const email = $('#authemail').value.trim(), password = $('#authpw').value;
+  $('#autherr').textContent = ''; $('#authmsg').textContent = '';
+  if (!/^\S+@\S+\.\S+$/.test(email)) { $('#autherr').textContent = 'Skriv en giltig e-postadress.'; return; }
+  if (password.length < 6) { $('#autherr').textContent = 'Lösenordet måste ha minst 6 tecken.'; return; }
+  $('#authsubmit').disabled = true;
+  try {
+    if (authMode === 'signup') {
+      const {data, error} = await sb.auth.signUp({email, password, options: {emailRedirectTo: here()}});
+      if (error) throw error;
+      if (data.session) await enter(data.session.user);
+      else { $('#authmsg').textContent = 'Klart! Vi har skickat ett mejl till ' + email + '. Klicka på länken i mejlet och logga sedan in här.'; setAuthMode('login'); }
+    } else {
+      const {data, error} = await sb.auth.signInWithPassword({email, password});
+      if (error) throw error;
+      await enter(data.user);
+    }
+  } catch (err) { $('#autherr').textContent = SYNC.errorText(err); }
+  finally { $('#authsubmit').disabled = false; }
+};
+$('#forgot').onclick = async () => {
+  const email = $('#authemail').value.trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) { $('#autherr').textContent = 'Skriv din e-postadress först.'; return; }
+  const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: here()});
+  if (error) $('#autherr').textContent = SYNC.errorText(error);
+  else $('#authmsg').textContent = 'Om kontot finns har vi skickat ett mejl med en länk för att välja nytt lösenord.';
+};
+$('#pwform').onsubmit = async e => {
+  e.preventDefault();
+  const password = $('#newpw').value;
+  if (password.length < 6) { $('#pwerr').textContent = 'Lösenordet måste ha minst 6 tecken.'; return; }
+  const {data, error} = await sb.auth.updateUser({password});
+  if (error) { $('#pwerr').textContent = SYNC.errorText(error); return; }
+  history.replaceState(null, '', here());
+  await enter(data.user);
+};
+
+/* ---------- household setup (AC-11.1, AC-11.3) ---------- */
+function oldDeviceData() { return SYNC.migrateLocal(readJSON(V1), HK); }
+function retireOldData() {
+  const raw = localStorage.getItem(V1);
+  if (raw) { try { localStorage.setItem(V1_BACKUP, raw); } catch (e) {} localStorage.removeItem(V1); }
+}
+function adoptHousehold(h, members) {
+  D.household = {id: h.id, name: h.name, joinCode: h.join_code};
+  if (members) D.members = members;
+  const m = SYNC.mergeSettings(S, D.settingsAt, D.pendingSettings, HK.settingsFrom(h.settings), h.settings_updated_at);
+  if (m.changed || m.at !== D.settingsAt) { S = m.settings; D.settingsAt = m.at; }
+}
+function bringOldData(old) { // AC-11.3: queue this device's earlier entries once
+  for (const t of old.txs) if (!TXM[t.id]) { TXM[t.id] = t; markPending(t.id); }
+  retireOldData();
+}
+
+$('#hhcreate').onclick = async () => {
+  $('#setuperr').textContent = '';
+  const old = oldDeviceData();
+  const base = old.settings || HK.defaultSettings();
+  const settings = SYNC.unionCategories(base, null, old.txs).settings;
+  const {data, error} = await sb.rpc('create_household', {p_name: $('#hhnewname').value.trim() || 'Vårt hushåll', p_settings: settings});
+  if (error) { $('#setuperr').textContent = SYNC.errorText(error); return; }
+  S = HK.settingsFrom(data.settings); D.settingsAt = data.settings_updated_at; D.pendingSettings = false;
+  adoptHousehold(data, 1); bringOldData(old); openApp();
+};
+$('#hhjoin').onclick = async () => {
+  $('#setuperr').textContent = '';
+  const {data, error} = await sb.rpc('join_household', {p_code: $('#hhjoincode').value});
+  if (error) { $('#setuperr').textContent = SYNC.errorText(error); return; }
+  const old = oldDeviceData();
+  S = HK.settingsFrom(data.settings); D.settingsAt = data.settings_updated_at; D.pendingSettings = false;
+  adoptHousehold(data, 2);
+  const u = SYNC.unionCategories(S, old.settings, old.txs);
+  if (u.changed) putSettings(u.settings);
+  bringOldData(old); openApp();
+};
+
+/* ---------- entering the app ---------- */
+async function enter(user) {
+  if (D.userId && D.userId !== user.id) { // someone else used this device before: start clean
+    S = HK.defaultSettings(); TXM = {};
+    D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+  }
+  D.userId = user.id; D.email = user.email || D.email; saveLocal();
+  if (D.household) { openApp(); return; }
+  show('setupview'); $('#setupemail').textContent = D.email; $('#setuperr').textContent = 'Kollar ditt konto…';
+  try {
+    const {data: mem, error} = await sb.from('members').select('household_id').eq('user_id', user.id).maybeSingle();
+    if (error) throw error;
+    $('#setuperr').textContent = '';
+    if (!mem) return; // stay on the setup screen: create or join
+    const {data: h, error: he} = await sb.from('households').select('*').eq('id', mem.household_id).single();
+    if (he) throw he;
+    S = HK.settingsFrom(h.settings); D.settingsAt = h.settings_updated_at;
+    adoptHousehold(h); bringOldData(oldDeviceData()); openApp();
+  } catch (err) { $('#setuperr').textContent = SYNC.errorText(err); }
+}
+
+function openApp() {
+  saveLocal(); show('appview'); resetForm(true); render();
+  subscribe(); scheduleSync(0);
+}
+
+$('#logout').onclick = $('#setuplogout').onclick = async () => { // AC-11.4
+  const n = D.pending.length + (D.pendingSettings ? 1 : 0);
+  if (n && !confirm(`${n} ändringar har inte synkats än och försvinner om du loggar ut. Logga ut ändå?`)) return;
+  if (channel) { sb.removeChannel(channel); channel = null; }
+  await sb.auth.signOut({scope: 'local'}).catch(() => {});
+  localStorage.removeItem(V2);
+  S = HK.defaultSettings(); TXM = {};
+  D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+  setAuthMode('login'); show('authview');
+};
+$('#hhrename').onclick = async () => {
+  const name = prompt('Nytt namn på hushållet:', D.household.name);
+  if (!name || !name.trim()) return;
+  const {data, error} = await sb.rpc('rename_household', {p_name: name.trim()});
+  if (error) { alert(SYNC.errorText(error)); return; }
+  D.household.name = data.name; saveLocal(); render();
+};
+
+/* ---------- sync engine (FR-12) ---------- */
+function scheduleSync(delay = 400) {
+  if (!CLOUD || !D.household) return;
+  clearTimeout(syncTimer); syncTimer = setTimeout(sync, delay);
+}
+async function sync() {
+  if (!CLOUD || !D.household || !sb) return;
+  if (syncing) { syncAgain = true; return; }
+  if (!navigator.onLine) { syncState = 'offline'; setStatus(); return; }
+  syncing = true; syncState = 'syncing'; setStatus();
+  const hid = D.household.id;
+  try {
+    // 1. push this device's changes
+    D.pending = D.pending.filter(id => TXM[id]);
+    while (D.pending.length) {
+      const batch = D.pending.slice(0, 200).map(id => ({...TXM[id]}));
+      const {error} = await sb.rpc('push_transactions', {p_rows: batch.map(SYNC.toRow)});
+      if (error) throw error;
+      const before = D.pending.length;
+      D.pending = SYNC.afterPush(D.pending, batch, TXM); saveLocal();
+      if (D.pending.length >= before) break; // everything left changed meanwhile; next round sends it
+    }
+    if (D.pendingSettings) {
+      const at = D.settingsAt;
+      const {error} = await sb.rpc('push_settings', {p_settings: S, p_updated_at: at});
+      if (error) throw error;
+      if (D.settingsAt === at) D.pendingSettings = false;
+    }
+    // 2. pull the household (settings, name, members)
+    const {data: h, error: he} = await sb.from('households').select('*').eq('id', hid).maybeSingle();
+    if (he) throw he;
+    if (!h) throw new Error('no_household');
+    const {count} = await sb.from('members').select('user_id', {count: 'exact', head: true}).eq('household_id', hid);
+    adoptHousehold(h, count || D.members);
+    // 3. pull transactions changed since last time
+    let from = SYNC.pullFrom(D.cursor);
+    for (let page = 0; page < 50; page++) {
+      const {data: rows, error} = await sb.from('transactions').select('*').eq('household_id', hid)
+        .gte('server_updated_at', from).order('server_updated_at').limit(1000);
+      if (error) throw error;
+      const m = SYNC.mergeRemote(TXM, D.pending, rows);
+      TXM = m.txs; D.cursor = SYNC.nextCursor(D.cursor, rows);
+      if (rows.length < 1000 || rows[rows.length - 1].server_updated_at === from) break;
+      from = rows[rows.length - 1].server_updated_at;
+    }
+    if (!D.pending.length) retireOldData();
+    saveLocal(); syncState = 'synced';
+  } catch (err) {
+    if (isNetErr(err)) syncState = 'offline';
+    else { syncState = 'error'; syncErr = SYNC.errorText(err); setTimeout(() => scheduleSync(0), 30000); }
+  } finally {
+    syncing = false; render();
+    if (syncAgain) { syncAgain = false; scheduleSync(0); }
+  }
+}
+function subscribe() { // AC-12.1: live updates from the other device
+  if (!sb || !D.household || channel) return;
+  const id = D.household.id;
+  channel = sb.channel('hh-' + id)
+    .on('postgres_changes', {event: '*', schema: 'public', table: 'transactions', filter: 'household_id=eq.' + id}, () => scheduleSync(600))
+    .on('postgres_changes', {event: '*', schema: 'public', table: 'households', filter: 'id=eq.' + id}, () => scheduleSync(600))
+    .subscribe();
+}
+addEventListener('online', () => scheduleSync(0));
+addEventListener('offline', () => { syncState = 'offline'; setStatus(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(0); });
+setInterval(() => scheduleSync(0), 60000);
+
+/* =====================================================================
+   Start
+   ===================================================================== */
+async function start() {
+  loadLocal();
+  $('#date').value = HK.ymd(new Date());
+  if (!CLOUD) { show('appview'); render(); return; }
+  sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
+    auth: {persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'hemkassan.auth'}});
+  sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') { show('pwview'); $('#newpw').focus(); } });
+  if (/type=recovery/.test(location.hash)) { show('pwview'); return; }
+  // Offline start: open straight from the device copy (NFR-7).
+  if (D.userId && D.household) openApp();
+  let session = null;
+  try { ({data: {session}} = await sb.auth.getSession()); } catch (e) {}
+  if (session) { if (!D.household || D.userId !== session.user.id) await enter(session.user); }
+  else if (!(D.userId && D.household && !navigator.onLine)) { setAuthMode('login'); show('authview'); }
+}
+start();
+
 // Keep data even when the phone is low on space, and make the app work offline.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Another tab changed the data: reload it.
-addEventListener('storage', e => { if (e.key === KEY) { loadData(); render(); } });
+addEventListener('storage', e => { if (e.key === (CLOUD ? V2 : V1)) { loadLocal(); render(); } });
 }
