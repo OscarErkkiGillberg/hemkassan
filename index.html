@@ -90,9 +90,21 @@ main.band{padding-bottom:max(clamp(20px,3.5vw,44px),calc(env(safe-area-inset-bot
 html{-webkit-text-size-adjust:100%}
 [hidden]{display:none!important}
 .seg.seg3{grid-template-columns:1fr 1fr 1fr}
-.savings{margin-top:18px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--bandink) 9%,transparent);display:inline-block}
+.savings{margin-top:18px}
+.savtop{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:8px}
+.savh{font:600 20px/1.1 ui-rounded,system-ui,sans-serif}
 .savings .lab{font-size:14px;opacity:.85}
-.savings .sv{font:600 clamp(28px,5vw,40px)/1.1 ui-rounded,system-ui,sans-serif;white-space:nowrap}
+.accs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.acc{padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--bandink) 9%,transparent)}
+.acc .an{font-size:14px;opacity:.85;overflow-wrap:anywhere}
+.acc .at{font:600 22px/1.15 ui-rounded,system-ui,sans-serif;white-space:nowrap}
+.acc .am{font-size:13px;opacity:.8;white-space:nowrap}
+.arow{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.arow span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.aed{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;align-items:center;margin-bottom:6px}
+.aed.rm input{text-decoration:line-through;opacity:.5}
+.aed .x{border:0;background:transparent;color:var(--mute);font-size:20px}
+.ahead{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;font-size:12px;color:var(--mute)}
 .savings + .figs{margin-top:14px}
 .tx .a.sv{color:var(--ok)}
 .gate{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;background:var(--band);color:var(--bandink);padding:max(40px,env(safe-area-inset-top)) 16px 40px}
@@ -165,8 +177,8 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <button class="ghost" id="today">Denna månad</button>
     </div>
     <div class="savings" aria-live="polite">
-      <div class="lab">Sparande</div>
-      <div class="sv" id="sav">—</div>
+      <div class="savtop"><span class="savh">Sparande</span><span class="lab" id="savsum"></span></div>
+      <div class="accs" id="accs"></div>
     </div>
     <div class="figs">
       <div class="fig1"><div class="lab">Saldo</div><div class="big" id="bal">—</div></div>
@@ -201,10 +213,15 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div id="budgets"></div>
     </section>
 
+    <section class="card">
+      <div class="head"><h2>Sparkonton</h2><button id="aedit" type="button">Ändra</button></div>
+      <div id="accounts"></div>
+    </section>
+
     <details class="card">
       <summary>Inställningar</summary>
       <label for="ncname" style="margin-top:12px">Lägg till kategori</label>
-      <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option><option value="saving">Sparande</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
+      <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
       <button type="button" id="ncadd">Lägg till</button>
       <div class="err" id="ncerr"></div>
     </details>
@@ -250,10 +267,10 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.3.4"></script>
-<script src="config.js?v=1.3.4"></script>
-<script src="core.js?v=1.3.4"></script>
-<script src="sync.js?v=1.3.4"></script>
-<script src="app.js?v=1.3.4"></script>
+<script src="vendor/supabase.js?v=1.4.0"></script>
+<script src="config.js?v=1.4.0"></script>
+<script src="core.js?v=1.4.0"></script>
+<script src="sync.js?v=1.4.0"></script>
+<script src="app.js?v=1.4.0"></script>
 </body>
 </html>

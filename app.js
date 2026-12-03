@@ -94,8 +94,8 @@ function render() {
   const mt = monthTx(), T = HK.totals(mt); // FR-4 (unfiltered, FR-8)
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
-  $('#sav').textContent = money(T.saving); // AC-13.1: this month's savings
-  renderCats(); renderList(mt); renderBudgets(mt); renderHousehold(); setStatus();
+  renderSavings();
+  renderCats(); renderList(mt); renderBudgets(mt); renderAccounts(); renderHousehold(); setStatus();
 }
 
 function renderCats() {
@@ -138,6 +138,55 @@ function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
       ${r.status === 'over' ? `<div class="o">${esc(money(r.over))} över budget</div>` : ''}</div>`).join('');
 }
 
+/* ---------- v1.4 savings accounts (AC-13.1, AC-13.5, FR-14) ---------- */
+let editAcc = false;
+function renderSavings() {
+  const o = HK.savingsOverview(visibleTx(), S, month);
+  $('#savsum').textContent = `totalt ${money(o.total)} · +${money(o.month)} denna månad`;
+  $('#accs').innerHTML = o.accounts.map(a => `<div class="acc"><div class="an">${esc(a.name)}</div>
+    <div class="at">${esc(money(a.total))}</div><div class="am">${a.month ? '+' + esc(money(a.month)) + ' denna månad' : 'inget denna månad'}</div></div>`).join('');
+}
+function renderAccounts() {
+  const box = $('#accounts');
+  if (editAcc) {
+    if (box.querySelector('#asave')) return; // keep what the user is typing when a sync arrives
+    box.innerHTML = `<div class="ahead"><span>Namn</span><span>Startsaldo</span><span></span></div>
+      <div id="arows">${S.categories.saving.map(n => accRow(n, S.savingsStart[n] ? HK.centsToInput(S.savingsStart[n].amount) : '')).join('')}</div>
+      <button type="button" id="aadd" style="margin:4px 0 10px">+ Lägg till konto</button>
+      <p class="small" style="margin:0 0 8px">Startsaldo = det som redan finns på kontot. Det räknas från den här månaden.</p>
+      <div class="err" id="aerr" role="alert"></div>
+      <div class="acts"><button class="pri" id="asave" type="button">Spara</button><button id="acancel" type="button">Avbryt</button></div>`;
+    return;
+  }
+  const o = HK.savingsOverview(visibleTx(), S, month);
+  box.innerHTML = o.accounts.map(a => `<div class="arow"><span>${esc(a.name)}</span><span>${esc(money(a.total))}</span></div>`).join('');
+}
+function accRow(name, start, isNew = false) {
+  return `<div class="aed" data-orig="${isNew ? '' : esc(name)}">
+    <input aria-label="Kontonamn" maxlength="30" value="${esc(name)}" placeholder="Nytt konto">
+    <input aria-label="Startsaldo" inputmode="decimal" placeholder="0,00" value="${esc(start)}">
+    <button type="button" class="x" aria-label="Ta bort konto">×</button></div>`;
+}
+$('#aedit').onclick = () => { editAcc = true; renderAccounts(); };
+$('#accounts').onclick = e => {
+  if (e.target.id === 'acancel') { editAcc = false; renderAccounts(); return; }
+  if (e.target.id === 'aadd') { $('#arows').insertAdjacentHTML('beforeend', accRow('', '', true)); $('#arows .aed:last-child input').focus(); return; }
+  const x = e.target.closest('.aed .x');
+  if (x) { const r = x.parentElement; r.classList.toggle('rm'); x.textContent = r.classList.contains('rm') ? '↶' : '×';
+    x.setAttribute('aria-label', r.classList.contains('rm') ? 'Ångra borttagning' : 'Ta bort konto'); return; }
+  if (e.target.id === 'asave') {
+    const rows = [...document.querySelectorAll('#arows .aed')].map(r => {
+      const [n, st] = r.querySelectorAll('input');
+      return {orig: r.dataset.orig || null, name: n.value, start: st.value, remove: r.classList.contains('rm')};
+    });
+    let res;
+    try { res = HK.editAccounts(S, Object.values(TXM), rows, HK.currentMonth()); }
+    catch (err) { if (!(err instanceof HK.ValidationError)) throw err; $('#aerr').textContent = err.message; return; }
+    for (const t of res.moved) { TXM[t.id] = SYNC.stamp(t, TXM[t.id]); markPending(t.id); } // AC-14.2
+    editAcc = false; putSettings(res.settings);
+  }
+};
+
 function renderHousehold() {
   const box = $('#hhbox');
   if (!CLOUD || !D.household) { box.hidden = true; return; }
@@ -154,6 +203,7 @@ function renderHousehold() {
 function setType(t) {
   type = t;
   document.querySelectorAll('#form .seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  $('label[for=cat]').textContent = t === 'saving' ? 'Sparkonto' : 'Kategori';
   renderCats();
 }
 function resetForm(full) {

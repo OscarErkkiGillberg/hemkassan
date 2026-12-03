@@ -7,7 +7,7 @@ const DEFAULT_CURRENCY = 'kr';
 const DEFAULT_CATEGORIES = {
   expense: ['Boende', 'Matvaror', 'Räkningar', 'Transport', 'Hälsa', 'Restaurang', 'Nöje', 'Kläder', 'Barn', 'Övrigt'],
   income: ['Lön', 'Bidrag', 'Gåvor', 'Återbetalningar', 'Övrigt'],
-  saving: ['Sparkonto', 'Buffert', 'Pension', 'Fonder', 'Övrigt'], // v1.3 FR-13
+  saving: ['Bank', 'Aktier', 'Fonder'], // savings accounts (v1.4 FR-14)
 };
 const TYPES = ['income', 'expense', 'saving'];
 const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
@@ -60,7 +60,7 @@ function shiftMonth(month, n) {
 /* ---------- settings ---------- */
 
 function defaultSettings() {
-  return {currency: DEFAULT_CURRENCY, budgets: {},
+  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {},
     categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
@@ -71,6 +71,9 @@ function settingsFrom(d) {
     for (const [k, v] of Object.entries(d.budgets)) if (Number.isSafeInteger(v) && v > 0) s.budgets[k] = v;
   if (d.categories && typeof d.categories === 'object')
     for (const t of TYPES) if (Array.isArray(d.categories[t]) && d.categories[t].length) s.categories[t] = d.categories[t].map(String);
+  if (d.savingsStart && typeof d.savingsStart === 'object') // v1.4: start balance per savings account
+    for (const [k, v] of Object.entries(d.savingsStart))
+      if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && validMonth(v.month)) s.savingsStart[k] = {amount: v.amount, month: v.month};
   return s;
 }
 
@@ -118,6 +121,58 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
     out[cat] = c;
   }
   return out;
+}
+
+/* ---------- savings accounts (v1.4: FR-13, FR-14) ---------- */
+
+// AC-13.1 / AC-13.5: per account, total up to the end of `month` (start balance from its month on,
+// plus deposits) and the deposits made in `month`.
+function savingsOverview(txs, settings, month) {
+  const names = [...settings.categories.saving];
+  for (const t of txs) if (t.type === 'saving' && !names.includes(t.category)) names.push(t.category);
+  const accounts = names.map(name => {
+    const st = settings.savingsStart[name];
+    let total = st && st.month <= month ? st.amount : 0, inMonthAmt = 0;
+    for (const t of txs) {
+      if (t.type !== 'saving' || t.category !== name) continue;
+      const m = t.date.slice(0, 7);
+      if (m <= month) total += t.amount;
+      if (m === month) inMonthAmt += t.amount;
+    }
+    return {name, total, month: inMonthAmt, listed: settings.categories.saving.includes(name)};
+  }).filter(a => a.listed || a.total || a.month);
+  return {total: accounts.reduce((n, a) => n + a.total, 0), month: accounts.reduce((n, a) => n + a.month, 0), accounts};
+}
+
+// FR-14: apply the "Ändra sparkonton" form. rows = [{orig, name, start, remove}], orig = null for a new row.
+// Returns the new settings and the savings transactions that must move to a renamed account.
+function editAccounts(settings, txs, rows, nowMonth) {
+  const kept = [], seen = new Set(), renames = {}, start = {};
+  for (const r of rows) {
+    const name = String(r.name || '').trim();
+    if (r.remove) continue;
+    if (!name) { if (!r.orig) continue; throw new ValidationError('Skriv ett namn på kontot.'); }
+    if (name.length > CATEGORY_MAX) throw new ValidationError(`Kontonamnet får vara högst ${CATEGORY_MAX} tecken.`);
+    const k = name.toLocaleLowerCase('sv-SE');
+    if (seen.has(k)) throw new ValidationError(`Det finns redan ett konto som heter ${name}.`);
+    seen.add(k); kept.push(name);
+    if (r.orig && r.orig !== name) renames[r.orig] = name;
+    const raw = String(r.start ?? '').trim();
+    if (!['', '0', '0,00', '0.00'].includes(raw)) {
+      const amount = parseAmount(raw);
+      if (amount === null) throw new ValidationError(`Startsaldot för ${name} måste vara ett positivt belopp (eller tomt).`);
+      const prev = r.orig ? settings.savingsStart[r.orig] : null;
+      start[name] = {amount, month: prev && prev.amount === amount ? prev.month : nowMonth}; // AC-14.4
+    }
+  }
+  if (!kept.length) throw new ValidationError('Det måste finnas minst ett sparkonto.');
+  const live = txs.filter(t => !t.deleted && t.type === 'saving');
+  const keptOrig = new Set(rows.filter(r => r.orig && !r.remove && String(r.name || '').trim()).map(r => r.orig));
+  for (const old of settings.categories.saving)
+    if (!keptOrig.has(old) && live.some(t => t.category === old)) // AC-14.3
+      throw new ValidationError(`Kontot ${old} har poster och kan inte tas bort. Byt namn på det eller ändra posterna först.`);
+  const moved = live.filter(t => renames[t.category]).map(t => ({...t, category: renames[t.category]})); // AC-14.2
+  return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start}, moved};
 }
 
 
@@ -168,6 +223,6 @@ function toCsv(txs) {
 
 const HK = {DEFAULT_CATEGORIES, TYPES, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
-  inMonth, sortNewestFirst, totals, budgetRows, filterList, toCsv};
+  inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;
 })(typeof self !== 'undefined' ? self : this);
