@@ -235,10 +235,25 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
 </div>
 
 <div class="toast" id="toast" hidden><span id="tmsg"></span><button type="button" id="undo">Ångra</button></div>
-<script src="vendor/supabase.js"></script>
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="sync.js"></script>
-<script src="app.js"></script>
+<section id="bootfail" class="gate" hidden>
+  <div class="gatebox">
+    <h1>Hemkassan</h1>
+    <p>Appen kunde inte starta. Det händer ibland precis efter en uppdatering.</p>
+    <button class="pri" type="button" onclick="location.reload()">Ladda om</button>
+  </div>
+</section>
+<script>
+// Safety net: if no screen is showing after 6 s (a script failed to load or start), offer a reload.
+setTimeout(function () {
+  var ids = ['authview', 'pwview', 'setupview', 'appview'];
+  if (ids.every(function (id) { var e = document.getElementById(id); return !e || e.hidden; }))
+    document.getElementById('bootfail').hidden = false;
+}, 6000);
+</script>
+<script src="vendor/supabase.js?v=1.3.3"></script>
+<script src="config.js?v=1.3.3"></script>
+<script src="core.js?v=1.3.3"></script>
+<script src="sync.js?v=1.3.3"></script>
+<script src="app.js?v=1.3.3"></script>
 </body>
 </html>
