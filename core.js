@@ -128,14 +128,14 @@ const inMonth = (txs, month) => txs.filter(t => t.date.slice(0, 7) === month);
 const sortNewestFirst = txs => [...txs].sort((a, b) => // AC-3.2
   b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
-function totals(txs) { // FR-4: balance = income − expenses − savings (v1.3)
+function totals(txs) { // FR-4: balance = income − expenses; savings shown separately (v1.3.4)
   let income = 0, expense = 0, saving = 0;
   for (const t of txs) {
     if (t.type === 'income') income += t.amount;
     else if (t.type === 'saving') saving += t.amount;
     else expense += t.amount;
   }
-  return {income, expense, saving, balance: income - expense - saving};
+  return {income, expense, saving, balance: income - expense};
 }
 
 function budgetRows(txs, budgets) { // FR-5 + FR-6

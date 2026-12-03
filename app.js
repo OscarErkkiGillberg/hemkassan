@@ -115,7 +115,7 @@ function renderList(mt = monthTx()) { // AC-3.2, FR-8
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
       <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
-      <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : '−'}${esc(money(t.amount))}</div>
+      <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : sav ? '' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
     : `<li class="empty">${mt.length ? 'Inga poster matchar sökningen.' : 'Inga poster den här månaden ännu. Lägg till en med formuläret.'}</li>`;
