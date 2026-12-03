@@ -67,7 +67,7 @@ function migrateLocal(old, HK, now = Date.now()) {
   const settings = old.settings ? HK.settingsFrom(old.settings) : null;
   const txs = (Array.isArray(old.txs) ? old.txs : [])
     .filter(t => t && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) && HK.validDate(t.date)
-      && (t.type === 'income' || t.type === 'expense') && Number.isSafeInteger(t.amount) && t.amount > 0
+      && HK.TYPES.includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
       && typeof t.category === 'string' && t.category.length >= 1 && t.category.length <= 30)
     .map(t => ({id: t.id, date: t.date, type: t.type, amount: t.amount, category: t.category,
       note: String(t.note || '').slice(0, 120), createdAt: t.createdAt && ms(t.createdAt) ? new Date(t.createdAt).toISOString() : new Date(now).toISOString(),
@@ -78,14 +78,15 @@ function migrateLocal(old, HK, now = Date.now()) {
 // Joining a household that already has settings: keep its currency and budgets,
 // add any categories this device used that the household lacks.
 function unionCategories(base, extra, usedTxs = []) {
-  const out = {...base, categories: {expense: [...base.categories.expense], income: [...base.categories.income]}};
+  const out = {...base, categories: Object.fromEntries(Object.entries(base.categories).map(([k, v]) => [k, [...v]]))};
   let changed = false;
   const add = (kind, name) => {
+    if (!out.categories[kind]) return;
     if (!out.categories[kind].some(c => c.toLocaleLowerCase('sv-SE') === name.toLocaleLowerCase('sv-SE'))) {
       out.categories[kind].push(name); changed = true;
     }
   };
-  if (extra) for (const k of ['expense', 'income']) for (const c of extra.categories[k]) add(k, c);
+  if (extra) for (const k of Object.keys(out.categories)) for (const c of extra.categories[k] || []) add(k, c);
   for (const t of usedTxs) add(t.type, t.category);
   return {settings: out, changed};
 }

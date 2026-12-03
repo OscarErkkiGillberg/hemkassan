@@ -94,6 +94,7 @@ function render() {
   const mt = monthTx(), T = HK.totals(mt); // FR-4 (unfiltered, FR-8)
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
+  $('#sav').textContent = money(T.saving); // AC-13.1: this month's savings
   if (document.activeElement !== $('#cur')) $('#cur').value = S.currency;
   renderCats(); renderList(mt); renderBudgets(mt); renderHousehold(); setStatus();
 }
@@ -103,7 +104,7 @@ function renderCats() {
   sel.innerHTML = list.map(c => `<option>${esc(c)}</option>`).join('');
   if (list.includes(keep)) sel.value = keep;
   const f = $('#fcat'), fk = f.value;
-  const all = [...new Set([...S.categories.expense, ...S.categories.income])];
+  const all = [...new Set(HK.TYPES.flatMap(k => S.categories[k] || []))];
   f.innerHTML = '<option value="">Alla kategorier</option>' + all.map(c => `<option>${esc(c)}</option>`).join('');
   if (all.includes(fk)) f.value = fk;
 }
@@ -111,11 +112,11 @@ function renderCats() {
 function renderList(mt = monthTx()) { // AC-3.2, FR-8
   const rows = HK.sortNewestFirst(HK.filterList(mt, $('#q').value, $('#fcat').value));
   $('#list').innerHTML = rows.length ? rows.map(t => {
-    const d = new Date(t.date + 'T00:00'), inc = t.type === 'income';
+    const d = new Date(t.date + 'T00:00'), inc = t.type === 'income', sav = t.type === 'saving';
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
       <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
-      <div class="a ${inc ? 'in' : ''}">${inc ? '+' : '−'}${esc(money(t.amount))}</div>
+      <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
     : `<li class="empty">${mt.length ? 'Inga poster matchar sökningen.' : 'Inga poster den här månaden ännu. Lägg till en med formuläret.'}</li>`;

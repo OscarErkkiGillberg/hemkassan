@@ -89,6 +89,12 @@ main.band{padding-bottom:max(clamp(20px,3.5vw,44px),calc(env(safe-area-inset-bot
 .toast{bottom:max(20px,env(safe-area-inset-bottom))}
 html{-webkit-text-size-adjust:100%}
 [hidden]{display:none!important}
+.seg.seg3{grid-template-columns:1fr 1fr 1fr}
+.savings{margin-top:18px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--bandink) 9%,transparent);display:inline-block}
+.savings .lab{font-size:14px;opacity:.85}
+.savings .sv{font:600 clamp(28px,5vw,40px)/1.1 ui-rounded,system-ui,sans-serif;white-space:nowrap}
+.savings + .figs{margin-top:14px}
+.tx .a.sv{color:var(--ok)}
 .gate{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;background:var(--band);color:var(--bandink);padding:max(40px,env(safe-area-inset-top)) 16px 40px}
 .gatebox{width:100%;max-width:420px;background:var(--bg);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 10px 40px #0002}
 .gatebox h1{font-size:34px;margin-bottom:4px}.gatebox h2{font-size:18px;margin:0 0 8px}
@@ -158,6 +164,10 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <button class="ico" id="next" aria-label="Nästa månad">›</button>
       <button class="ghost" id="today">Denna månad</button>
     </div>
+    <div class="savings" aria-live="polite">
+      <div class="lab">Sparande</div>
+      <div class="sv" id="sav">—</div>
+    </div>
     <div class="figs">
       <div class="fig1"><div class="lab">Saldo</div><div class="big" id="bal">—</div></div>
       <div class="fig1"><div class="lab">Inkomster</div><div class="mid" id="inc">—</div></div>
@@ -171,9 +181,10 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
   <section>
     <form class="card" id="form" novalidate>
       <h2 id="ftitle">Ny post</h2>
-      <div class="seg" role="group" aria-label="Typ">
+      <div class="seg seg3" role="group" aria-label="Typ">
         <button type="button" data-t="expense" aria-pressed="true">Utgift</button>
         <button type="button" data-t="income" aria-pressed="false">Inkomst</button>
+        <button type="button" data-t="saving" aria-pressed="false">Sparande</button>
       </div>
       <div class="row2">
         <div><label for="amt">Belopp</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
@@ -195,7 +206,7 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div class="f" style="margin-top:12px"><label for="cur">Valuta</label><input id="cur" maxlength="4" style="max-width:120px"></div>
       <div class="err" id="curerr"></div>
       <label for="ncname">Lägg till kategori</label>
-      <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
+      <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option><option value="saving">Sparande</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
       <button type="button" id="ncadd">Lägg till</button>
       <div class="err" id="ncerr"></div>
     </details>

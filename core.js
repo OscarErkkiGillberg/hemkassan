@@ -7,8 +7,10 @@ const DEFAULT_CURRENCY = 'kr';
 const DEFAULT_CATEGORIES = {
   expense: ['Boende', 'Matvaror', 'Räkningar', 'Transport', 'Hälsa', 'Restaurang', 'Nöje', 'Kläder', 'Barn', 'Övrigt'],
   income: ['Lön', 'Bidrag', 'Gåvor', 'Återbetalningar', 'Övrigt'],
+  saving: ['Sparkonto', 'Buffert', 'Pension', 'Fonder', 'Övrigt'], // v1.3 FR-13
 };
-const TYPES = ['income', 'expense'];
+const TYPES = ['income', 'expense', 'saving'];
+const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
 
 class ValidationError extends Error {} // message is Swedish, user-facing (NFR-5)
@@ -59,7 +61,7 @@ function shiftMonth(month, n) {
 
 function defaultSettings() {
   return {currency: DEFAULT_CURRENCY, budgets: {},
-    categories: {expense: [...DEFAULT_CATEGORIES.expense], income: [...DEFAULT_CATEGORIES.income]}};
+    categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
   const s = defaultSettings();
@@ -79,7 +81,7 @@ const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).s
 function validateTransaction(data, settings, existing = null) {
   if (!data || typeof data !== 'object') throw new ValidationError('Ogiltig post.');
   const type = data.type;
-  if (!TYPES.includes(type)) throw new ValidationError('Välj utgift eller inkomst.');
+  if (!TYPES.includes(type)) throw new ValidationError('Välj utgift, inkomst eller sparande.');
   let amount = data.amount;
   if (!Number.isSafeInteger(amount)) amount = typeof amount === 'number' ? null : parseAmount(amount);
   if (amount === null || amount <= 0) throw new ValidationError('Ange ett belopp större än 0, t.ex. 12,50');
@@ -95,7 +97,7 @@ function validateTransaction(data, settings, existing = null) {
 /* ---------- settings changes ---------- */
 
 function addCategory(settings, kind, name) { // FR-7
-  if (!TYPES.includes(kind)) throw new ValidationError('Välj utgift eller inkomst.');
+  if (!TYPES.includes(kind)) throw new ValidationError('Välj utgift, inkomst eller sparande.');
   name = String(name || '').trim();
   if (!name) throw new ValidationError('Skriv ett namn.');
   if (name.length > CATEGORY_MAX) throw new ValidationError(`Namnet får vara högst ${CATEGORY_MAX} tecken.`);
@@ -131,10 +133,14 @@ const inMonth = (txs, month) => txs.filter(t => t.date.slice(0, 7) === month);
 const sortNewestFirst = txs => [...txs].sort((a, b) => // AC-3.2
   b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
-function totals(txs) { // FR-4
-  let income = 0, expense = 0;
-  for (const t of txs) t.type === 'income' ? income += t.amount : expense += t.amount;
-  return {income, expense, balance: income - expense};
+function totals(txs) { // FR-4: balance = income − expenses − savings (v1.3)
+  let income = 0, expense = 0, saving = 0;
+  for (const t of txs) {
+    if (t.type === 'income') income += t.amount;
+    else if (t.type === 'saving') saving += t.amount;
+    else expense += t.amount;
+  }
+  return {income, expense, saving, balance: income - expense - saving};
 }
 
 function budgetRows(txs, budgets) { // FR-5 + FR-6
@@ -161,11 +167,11 @@ const csvField = v => /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v
 function toCsv(txs) {
   const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   return ['datum;typ;kategori;belopp;anteckning', ...rows.map(t => [
-    t.date, t.type === 'income' ? 'inkomst' : 'utgift', csvField(t.category), centsToInput(t.amount), csvField(t.note || ''),
+    t.date, TYPE_SV[t.type] || 'utgift', csvField(t.category), centsToInput(t.amount), csvField(t.note || ''),
   ].join(';'))].join('\n');
 }
 
-const HK = {DEFAULT_CATEGORIES, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
+const HK = {DEFAULT_CATEGORIES, TYPES, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets, setCurrency,
   inMonth, sortNewestFirst, totals, budgetRows, filterList, toCsv};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;
