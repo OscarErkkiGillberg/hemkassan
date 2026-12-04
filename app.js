@@ -84,6 +84,7 @@ function setStatus() {
 /* ---------- main app ---------- */
 let month = HK.currentMonth(), type = 'expense', owner = null, ownerChosen = false, editId = null, editBud = false, lastDel = null, undoT = null;
 const money = c => HK.formatMoney(c); // always kr (v1.3.2)
+const signed = c => (c > 0 ? '+' : '') + money(c); // v1.6: savings can go down
 const monthTx = () => HK.inMonth(visibleTx(), month);
 
 function render() {
@@ -109,6 +110,9 @@ function renderCats() {
   const sel = $('#cat'), keep = sel.value, list = S.categories[type];
   sel.innerHTML = list.map(c => `<option>${esc(c)}</option>`).join('');
   if (list.includes(keep)) sel.value = keep;
+  const a = $('#acc'), ak = a.value; // v1.6
+  a.innerHTML = S.categories.saving.map(c => `<option>${esc(c)}</option>`).join('');
+  if (S.categories.saving.includes(ak)) a.value = ak;
   const f = $('#fcat'), fk = f.value;
   const all = [...new Set(HK.TYPES.flatMap(k => S.categories[k] || []))];
   f.innerHTML = '<option value="">Alla kategorier</option>' + all.map(c => `<option>${esc(c)}</option>`).join('');
@@ -121,7 +125,7 @@ function renderList(mt = monthTx()) { // AC-3.2, FR-8
     const d = new Date(t.date + 'T00:00'), inc = t.type === 'income', sav = t.type === 'saving';
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
-      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S))}</span></div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
+      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S, t.account))}</span></div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
       <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : sav ? '' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
@@ -149,9 +153,9 @@ function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
 let editAcc = false;
 function renderSavings() {
   const o = HK.savingsOverview(visibleTx(), S, month);
-  $('#savsum').textContent = `totalt ${money(o.total)} · +${money(o.month)} denna månad`;
+  $('#savsum').textContent = `totalt ${money(o.total)} · ${signed(o.month)} denna månad`;
   $('#accs').innerHTML = o.accounts.map(a => `<div class="acc"><div class="an">${esc(a.name)}</div>
-    <div class="at">${esc(money(a.total))}</div><div class="am">${a.month ? '+' + esc(money(a.month)) + ' denna månad' : 'inget denna månad'}</div></div>`).join('');
+    <div class="at">${esc(money(a.total))}</div><div class="am">${a.month ? esc(signed(a.month)) + ' denna månad' : 'inget denna månad'}</div></div>`).join('');
 }
 function renderAccounts() {
   const box = $('#accounts');
@@ -211,17 +215,22 @@ function setType(t) {
   type = t;
   document.querySelectorAll('#form .seg button[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
   $('label[for=cat]').textContent = t === 'saving' ? 'Sparkonto' : 'Kategori';
-  renderCats();
+  const exp = t === 'expense'; // AC-15.1 (v1.6): expenses = Oscar / Bella / Sparande, others = Oscar / Bella / Gemensamt
+  $('#who [data-o=shared]').hidden = exp; $('#who [data-o=savings]').hidden = !exp;
+  if ((exp && owner === 'shared') || (!exp && owner === 'savings')) { ownerChosen = false; owner = D.me; }
+  renderCats(); setOwner(owner || D.me);
 }
 function resetForm(full) {
   editId = null; $('#amt').value = ''; $('#note').value = ''; $('#ferr').textContent = '';
   $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true;
   if (full) $('#date').value = HK.ymd(new Date());
+  if (type === 'expense' && owner === 'shared') { ownerChosen = false; setOwner(D.me); } // after editing an old shared expense
 }
 document.querySelectorAll('#form .seg button[data-t]').forEach(b => b.onclick = () => setType(b.dataset.t));
 function setOwner(o) { // AC-15.1: keeps the last choice for the next entry
   owner = o;
   document.querySelectorAll('#who button').forEach(b => b.setAttribute('aria-pressed', b.dataset.o === o));
+  $('#accf').hidden = o !== 'savings'; // AC-15.6
 }
 document.querySelectorAll('#who button').forEach(b => b.onclick = () => { ownerChosen = true; setOwner(b.dataset.o); });
 
@@ -231,7 +240,8 @@ $('#form').onsubmit = e => {
   let t;
   try {
     t = HK.validateTransaction({id: editId || undefined, type, amount: $('#amt').value, date: $('#date').value,
-      category: $('#cat').value, note: $('#note').value, owner: owner || D.me}, S, existing);
+      category: $('#cat').value, note: $('#note').value, owner: owner || D.me, account: $('#acc').value}, S, existing);
+    if (t.type === 'expense' && t.owner === 'shared') throw new HK.ValidationError('Välj vem som betalar: Oscar, Bella eller Sparande.'); // AC-15.7
   } catch (err) {
     if (!(err instanceof HK.ValidationError)) throw err;
     $('#ferr').textContent = err.message; $('#amt').focus(); return; // AC-1.1
@@ -245,7 +255,7 @@ $('#list').onclick = e => {
   const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
   if (ed) { // AC-2.1
     const t = TXM[ed.dataset.edit]; if (!t || t.deleted) return;
-    editId = t.id; setType(t.type); ownerChosen = true; setOwner(HK.ownerOf(t)); // AC-15.4
+    editId = t.id; setType(t.type); ownerChosen = true; setOwner(HK.ownerOf(t)); if (t.account) $('#acc').value = t.account; // AC-15.4
     $('#amt').value = HK.centsToInput(t.amount); $('#date').value = t.date; $('#cat').value = t.category; $('#note').value = t.note || '';
     $('#ftitle').textContent = 'Ändra post'; $('#cancel').hidden = false; $('#ferr').textContent = '';
     render(); $('#form').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#amt').focus({preventScroll: true});

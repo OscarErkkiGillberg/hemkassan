@@ -214,8 +214,10 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div class="seg seg3" id="who" role="group" aria-labelledby="wholab">
         <button type="button" data-o="p1" aria-pressed="false">Oscar</button>
         <button type="button" data-o="p2" aria-pressed="false">Bella</button>
-        <button type="button" data-o="shared" aria-pressed="true">Gemensamt</button>
+        <button type="button" data-o="shared" aria-pressed="false" hidden>Gemensamt</button>
+        <button type="button" data-o="savings" aria-pressed="false">Sparande</button>
       </div>
+      <div class="f" id="accf" hidden><label for="acc">Från sparkonto</label><select id="acc"></select></div><!-- v1.6 -->
       <div class="row2">
         <div><label for="amt">Belopp</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
         <div><label for="date">Datum</label><input id="date" type="date"></div>
@@ -285,10 +287,10 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.5.0"></script>
-<script src="config.js?v=1.5.0"></script>
-<script src="core.js?v=1.5.0"></script>
-<script src="sync.js?v=1.5.0"></script>
-<script src="app.js?v=1.5.0"></script>
+<script src="vendor/supabase.js?v=1.6.0"></script>
+<script src="config.js?v=1.6.0"></script>
+<script src="core.js?v=1.6.0"></script>
+<script src="sync.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ const DEFAULT_CATEGORIES = {
 };
 const TYPES = ['income', 'expense', 'saving'];
 const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
-const OWNERS = ['p1', 'p2', 'shared']; // v1.5 FR-15
+const OWNERS = ['p1', 'p2', 'shared', 'savings']; // v1.5 FR-15; savings = expense paid from a savings account (v1.6)
 const DEFAULT_PEOPLE = {p1: 'Oscar', p2: 'Bella'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
 
@@ -99,7 +99,13 @@ function validateTransaction(data, settings, existing = null) {
   const id = typeof data.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(data.id) ? data.id : newId();
   const createdAt = (existing && existing.createdAt) || (typeof data.createdAt === 'string' && data.createdAt) || new Date().toISOString();
   const owner = OWNERS.includes(data.owner) ? data.owner : 'shared'; // AC-15.1
-  return {id, date: data.date, type, amount, category: data.category, note, createdAt, owner};
+  let account = null;
+  if (owner === 'savings') { // AC-15.6
+    if (type !== 'expense') throw new ValidationError('Bara utgifter kan betalas från sparande.');
+    if (!settings.categories.saving.includes(data.account)) throw new ValidationError('Välj vilket sparkonto pengarna tas från.');
+    account = data.account;
+  }
+  return {id, date: data.date, type, amount, category: data.category, note, createdAt, owner, account};
 }
 
 /* ---------- settings changes ---------- */
@@ -134,15 +140,20 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
 // plus deposits) and the deposits made in `month`.
 function savingsOverview(txs, settings, month) {
   const names = [...settings.categories.saving];
-  for (const t of txs) if (t.type === 'saving' && !names.includes(t.category)) names.push(t.category);
+  const fromSav = t => t.type === 'expense' && t.owner === 'savings' && t.account; // v1.6 AC-15.6
+  for (const t of txs) {
+    const n = t.type === 'saving' ? t.category : fromSav(t) ? t.account : null;
+    if (n && !names.includes(n)) names.push(n);
+  }
   const accounts = names.map(name => {
     const st = settings.savingsStart[name];
     let total = st && st.month <= month ? st.amount : 0, inMonthAmt = 0;
     for (const t of txs) {
-      if (t.type !== 'saving' || t.category !== name) continue;
+      const v = t.type === 'saving' && t.category === name ? t.amount : fromSav(t) && t.account === name ? -t.amount : 0;
+      if (!v) continue;
       const m = t.date.slice(0, 7);
-      if (m <= month) total += t.amount;
-      if (m === month) inMonthAmt += t.amount;
+      if (m <= month) total += v;
+      if (m === month) inMonthAmt += v;
     }
     return {name, total, month: inMonthAmt, listed: settings.categories.saving.includes(name)};
   }).filter(a => a.listed || a.total || a.month);
@@ -172,11 +183,13 @@ function editAccounts(settings, txs, rows, nowMonth) {
   }
   if (!kept.length) throw new ValidationError('Det måste finnas minst ett sparkonto.');
   const live = txs.filter(t => !t.deleted && t.type === 'saving');
+  const paid = txs.filter(t => !t.deleted && t.type === 'expense' && t.owner === 'savings'); // v1.6
   const keptOrig = new Set(rows.filter(r => r.orig && !r.remove && String(r.name || '').trim()).map(r => r.orig));
   for (const old of settings.categories.saving)
-    if (!keptOrig.has(old) && live.some(t => t.category === old)) // AC-14.3
+    if (!keptOrig.has(old) && (live.some(t => t.category === old) || paid.some(t => t.account === old))) // AC-14.3
       throw new ValidationError(`Kontot ${old} har poster och kan inte tas bort. Byt namn på det eller ändra posterna först.`);
-  const moved = live.filter(t => renames[t.category]).map(t => ({...t, category: renames[t.category]})); // AC-14.2
+  const moved = [...live.filter(t => renames[t.category]).map(t => ({...t, category: renames[t.category]})), // AC-14.2
+                 ...paid.filter(t => renames[t.account]).map(t => ({...t, account: renames[t.account]}))];
   return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start}, moved};
 }
 
@@ -189,13 +202,14 @@ const sortNewestFirst = txs => [...txs].sort((a, b) => // AC-3.2
   b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
 function totals(txs) { // FR-4: balance = income − expenses; savings shown separately (v1.3.4)
-  let income = 0, expense = 0, saving = 0;
+  let income = 0, expense = 0, saving = 0, fromSavings = 0;
   for (const t of txs) {
     if (t.type === 'income') income += t.amount;
     else if (t.type === 'saving') saving += t.amount;
-    else expense += t.amount;
+    else { expense += t.amount; if (t.owner === 'savings') fromSavings += t.amount; }
   }
-  return {income, expense, saving, balance: income - expense};
+  // v1.6: expenses paid from savings count in Utgifter but not in Saldo
+  return {income, expense, saving, fromSavings, balance: income - (expense - fromSavings)};
 }
 
 // AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
@@ -204,14 +218,15 @@ const ownerOf = t => OWNERS.includes(t.owner) ? t.owner : 'shared';
 function personTotals(txs) {
   const own = {p1: 0, p2: 0}; let shared = 0;
   for (const t of txs) {
-    if (t.type === 'saving') continue;
+    if (t.type === 'saving' || t.owner === 'savings') continue; // v1.6: paid from savings, not from a person
     const v = t.type === 'income' ? t.amount : -t.amount, o = ownerOf(t);
     if (o === 'shared') shared += v; else own[o] += v;
   }
   const half = Math.trunc(shared / 2), rest = shared - half; // rest has the odd öre, same sign as shared
   return {p1: own.p1 + rest, p2: own.p2 + half};
 }
-const ownerName = (owner, settings) => owner === 'p1' || owner === 'p2' ? settings.people[owner] : 'Gemensamt';
+const ownerName = (owner, settings, account) => owner === 'p1' || owner === 'p2' ? settings.people[owner]
+  : owner === 'savings' ? `Sparande (${account || '?'})` : 'Gemensamt';
 
 function budgetRows(txs, budgets) { // FR-5 + FR-6
   const spent = {};
@@ -238,7 +253,7 @@ function toCsv(txs, settings = defaultSettings()) {
   const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   return ['datum;typ;kategori;belopp;anteckning;vem', ...rows.map(t => [
     t.date, TYPE_SV[t.type] || 'utgift', csvField(t.category), centsToInput(t.amount), csvField(t.note || ''),
-    csvField(ownerName(ownerOf(t), settings)),
+    csvField(ownerName(ownerOf(t), settings, t.account)),
   ].join(';'))].join('\n');
 }
 
