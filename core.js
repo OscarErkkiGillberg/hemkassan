@@ -11,6 +11,8 @@ const DEFAULT_CATEGORIES = {
 };
 const TYPES = ['income', 'expense', 'saving'];
 const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
+const OWNERS = ['p1', 'p2', 'shared']; // v1.5 FR-15
+const DEFAULT_PEOPLE = {p1: 'Oscar', p2: 'Bella'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
 
 class ValidationError extends Error {} // message is Swedish, user-facing (NFR-5)
@@ -60,7 +62,7 @@ function shiftMonth(month, n) {
 /* ---------- settings ---------- */
 
 function defaultSettings() {
-  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {},
+  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE},
     categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
@@ -74,6 +76,8 @@ function settingsFrom(d) {
   if (d.savingsStart && typeof d.savingsStart === 'object') // v1.4: start balance per savings account
     for (const [k, v] of Object.entries(d.savingsStart))
       if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && validMonth(v.month)) s.savingsStart[k] = {amount: v.amount, month: v.month};
+  if (d.people && typeof d.people === 'object') // v1.5: display names
+    for (const k of ['p1', 'p2']) { const n = String(d.people[k] ?? '').trim(); if (n && n.length <= 20) s.people[k] = n; }
   return s;
 }
 
@@ -94,7 +98,8 @@ function validateTransaction(data, settings, existing = null) {
   if (note.length > NOTE_MAX) throw new ValidationError(`Anteckningen får vara högst ${NOTE_MAX} tecken.`);
   const id = typeof data.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(data.id) ? data.id : newId();
   const createdAt = (existing && existing.createdAt) || (typeof data.createdAt === 'string' && data.createdAt) || new Date().toISOString();
-  return {id, date: data.date, type, amount, category: data.category, note, createdAt};
+  const owner = OWNERS.includes(data.owner) ? data.owner : 'shared'; // AC-15.1
+  return {id, date: data.date, type, amount, category: data.category, note, createdAt, owner};
 }
 
 /* ---------- settings changes ---------- */
@@ -193,6 +198,21 @@ function totals(txs) { // FR-4: balance = income − expenses; savings shown sep
   return {income, expense, saving, balance: income - expense};
 }
 
+// AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
+// so p1 + p2 always equals totals().balance. Savings do not count (FR-4).
+const ownerOf = t => OWNERS.includes(t.owner) ? t.owner : 'shared';
+function personTotals(txs) {
+  const own = {p1: 0, p2: 0}; let shared = 0;
+  for (const t of txs) {
+    if (t.type === 'saving') continue;
+    const v = t.type === 'income' ? t.amount : -t.amount, o = ownerOf(t);
+    if (o === 'shared') shared += v; else own[o] += v;
+  }
+  const half = Math.trunc(shared / 2), rest = shared - half; // rest has the odd öre, same sign as shared
+  return {p1: own.p1 + rest, p2: own.p2 + half};
+}
+const ownerName = (owner, settings) => owner === 'p1' || owner === 'p2' ? settings.people[owner] : 'Gemensamt';
+
 function budgetRows(txs, budgets) { // FR-5 + FR-6
   const spent = {};
   for (const t of txs) if (t.type === 'expense') spent[t.category] = (spent[t.category] || 0) + t.amount;
@@ -214,14 +234,15 @@ function filterList(txs, query = '', category = '') { // FR-8
 /* ---------- export (FR-10) ---------- */
 
 const csvField = v => /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-function toCsv(txs) {
+function toCsv(txs, settings = defaultSettings()) {
   const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
-  return ['datum;typ;kategori;belopp;anteckning', ...rows.map(t => [
+  return ['datum;typ;kategori;belopp;anteckning;vem', ...rows.map(t => [
     t.date, TYPE_SV[t.type] || 'utgift', csvField(t.category), centsToInput(t.amount), csvField(t.note || ''),
+    csvField(ownerName(ownerOf(t), settings)),
   ].join(';'))].join('\n');
 }
 
-const HK = {DEFAULT_CATEGORIES, TYPES, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
+const HK = {DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;

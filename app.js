@@ -13,7 +13,7 @@ const V1 = 'hemkassan.v1', V1_BACKUP = 'hemkassan.v1.backup', V2 = 'hemkassan.v2
    State. TXM = id -> transaction (including deleted markers in cloud mode).
    ===================================================================== */
 let S = HK.defaultSettings(), TXM = {};
-let D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(),
+let D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(),
          pending: [], pendingSettings: false, cursor: null};
 let storageOk = true;
 
@@ -82,7 +82,7 @@ function setStatus() {
 }
 
 /* ---------- main app ---------- */
-let month = HK.currentMonth(), type = 'expense', editId = null, editBud = false, lastDel = null, undoT = null;
+let month = HK.currentMonth(), type = 'expense', owner = null, ownerChosen = false, editId = null, editBud = false, lastDel = null, undoT = null;
 const money = c => HK.formatMoney(c); // always kr (v1.3.2)
 const monthTx = () => HK.inMonth(visibleTx(), month);
 
@@ -94,6 +94,13 @@ function render() {
   const mt = monthTx(), T = HK.totals(mt); // FR-4 (unfiltered, FR-8)
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
+  const P = HK.personTotals(mt); // AC-15.2
+  for (const k of ['p1', 'p2']) {
+    $('#' + k + 'lab').textContent = S.people[k] + ' saldo';
+    $('#' + k + 'bal').textContent = money(P[k]); $('#' + k + 'bal').classList.toggle('neg', P[k] < 0);
+    $(`#who [data-o=${k}]`).textContent = S.people[k];
+  }
+  setOwner(ownerChosen ? owner : D.me || 'p1');
   renderSavings();
   renderCats(); renderList(mt); renderBudgets(mt); renderAccounts(); renderHousehold(); setStatus();
 }
@@ -114,7 +121,7 @@ function renderList(mt = monthTx()) { // AC-3.2, FR-8
     const d = new Date(t.date + 'T00:00'), inc = t.type === 'income', sav = t.type === 'saving';
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
-      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
+      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S))}</span></div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
       <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : sav ? '' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
@@ -202,7 +209,7 @@ function renderHousehold() {
 /* ---------- FR-1 / FR-2 form ---------- */
 function setType(t) {
   type = t;
-  document.querySelectorAll('#form .seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  document.querySelectorAll('#form .seg button[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
   $('label[for=cat]').textContent = t === 'saving' ? 'Sparkonto' : 'Kategori';
   renderCats();
 }
@@ -211,7 +218,12 @@ function resetForm(full) {
   $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true;
   if (full) $('#date').value = HK.ymd(new Date());
 }
-document.querySelectorAll('#form .seg button').forEach(b => b.onclick = () => setType(b.dataset.t));
+document.querySelectorAll('#form .seg button[data-t]').forEach(b => b.onclick = () => setType(b.dataset.t));
+function setOwner(o) { // AC-15.1: keeps the last choice for the next entry
+  owner = o;
+  document.querySelectorAll('#who button').forEach(b => b.setAttribute('aria-pressed', b.dataset.o === o));
+}
+document.querySelectorAll('#who button').forEach(b => b.onclick = () => { ownerChosen = true; setOwner(b.dataset.o); });
 
 $('#form').onsubmit = e => {
   e.preventDefault();
@@ -219,7 +231,7 @@ $('#form').onsubmit = e => {
   let t;
   try {
     t = HK.validateTransaction({id: editId || undefined, type, amount: $('#amt').value, date: $('#date').value,
-      category: $('#cat').value, note: $('#note').value}, S, existing);
+      category: $('#cat').value, note: $('#note').value, owner: owner || D.me}, S, existing);
   } catch (err) {
     if (!(err instanceof HK.ValidationError)) throw err;
     $('#ferr').textContent = err.message; $('#amt').focus(); return; // AC-1.1
@@ -233,7 +245,7 @@ $('#list').onclick = e => {
   const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
   if (ed) { // AC-2.1
     const t = TXM[ed.dataset.edit]; if (!t || t.deleted) return;
-    editId = t.id; setType(t.type);
+    editId = t.id; setType(t.type); ownerChosen = true; setOwner(HK.ownerOf(t)); // AC-15.4
     $('#amt').value = HK.centsToInput(t.amount); $('#date').value = t.date; $('#cat').value = t.category; $('#note').value = t.note || '';
     $('#ftitle').textContent = 'Ändra post'; $('#cancel').hidden = false; $('#ferr').textContent = '';
     render(); $('#form').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#amt').focus({preventScroll: true});
@@ -282,7 +294,7 @@ $('#ncadd').onclick = () => {
 
 /* ---------- FR-10 CSV export ---------- */
 $('#csv').onclick = async () => {
-  const csv = HK.toCsv(monthTx());
+  const csv = HK.toCsv(monthTx(), S);
   try {
     await navigator.clipboard.writeText(csv);
     $('#csv').textContent = 'Kopierat ✓'; setTimeout(() => $('#csv').textContent = 'Kopiera CSV', 1800); $('#csvbox').innerHTML = '';
@@ -356,7 +368,11 @@ function retireOldData() {
 }
 function adoptHousehold(h, members) {
   D.household = {id: h.id, name: h.name, joinCode: h.join_code};
-  if (members) D.members = members;
+  if (Array.isArray(members)) { // v1.5: first member (by join time) is p1, the second p2
+    D.members = members.length;
+    const i = members.findIndex(m => m.user_id === D.userId);
+    if (i >= 0) D.me = i === 1 ? 'p2' : 'p1';
+  } else if (members) { D.members = members; D.me = members === 2 ? 'p2' : 'p1'; }
   const m = SYNC.mergeSettings(S, D.settingsAt, D.pendingSettings, HK.settingsFrom(h.settings), h.settings_updated_at);
   if (m.changed || m.at !== D.settingsAt) { S = m.settings; D.settingsAt = m.at; }
 }
@@ -391,7 +407,7 @@ $('#hhjoin').onclick = async () => {
 async function enter(user) {
   if (D.userId && D.userId !== user.id) { // someone else used this device before: start clean
     S = HK.defaultSettings(); TXM = {};
-    D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+    D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
   }
   D.userId = user.id; D.email = user.email || D.email; saveLocal();
   if (D.household) { openApp(); return; }
@@ -419,8 +435,8 @@ $('#logout').onclick = $('#setuplogout').onclick = async () => { // AC-11.4
   if (channel) { sb.removeChannel(channel); channel = null; }
   await sb.auth.signOut({scope: 'local'}).catch(() => {});
   localStorage.removeItem(V2);
-  S = HK.defaultSettings(); TXM = {};
-  D = {userId: null, email: '', household: null, members: 0, settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+  S = HK.defaultSettings(); TXM = {}; ownerChosen = false;
+  D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
   setAuthMode('login'); show('authview');
 };
 $('#hhrename').onclick = async () => {
@@ -463,8 +479,10 @@ async function sync() {
     const {data: h, error: he} = await sb.from('households').select('*').eq('id', hid).maybeSingle();
     if (he) throw he;
     if (!h) throw new Error('no_household');
-    const {count} = await sb.from('members').select('user_id', {count: 'exact', head: true}).eq('household_id', hid);
-    adoptHousehold(h, count || D.members);
+    const {data: mem, error: me} = await sb.from('members').select('user_id, joined_at').eq('household_id', hid)
+      .order('joined_at').order('user_id');
+    if (me) throw me;
+    adoptHousehold(h, mem && mem.length ? mem : null);
     // 3. pull transactions changed since last time
     let from = SYNC.pullFrom(D.cursor);
     for (let page = 0; page < 50; page++) {

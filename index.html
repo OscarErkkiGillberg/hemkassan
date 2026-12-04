@@ -54,7 +54,7 @@ label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
 .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:10px}
 .f{margin-bottom:10px}
 .seg{display:grid;grid-template-columns:1fr 1fr;margin-bottom:12px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.seg button{border:0;border-radius:0;background:transparent}
+.seg button{border:0;border-radius:0;background:transparent;padding:0 4px;overflow-wrap:anywhere}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
 .err{color:var(--over);font-size:14px;min-height:1.4em}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
@@ -111,6 +111,9 @@ html{-webkit-text-size-adjust:100%}
 .aed .x{border:0;background:transparent;color:var(--mute);font-size:20px}
 .ahead{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;font-size:12px;color:var(--mute)}
 .savings + .figs{margin-top:14px}
+.pfigs{margin-top:12px}.pfigs .mid{font-size:20px}
+.top .mid.neg{color:light-dark(#9a3a00,var(--over))}
+.tx .w{font-size:12px;color:var(--mute)}
 .tx .a.sv{color:var(--ok)}
 .gate{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;background:var(--band);color:var(--bandink);padding:max(40px,env(safe-area-inset-top)) 16px 40px}
 .gatebox{width:100%;max-width:420px;background:var(--bg);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 10px 40px #0002}
@@ -190,6 +193,10 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div class="fig1"><div class="lab">Inkomster</div><div class="mid" id="inc">—</div></div>
       <div class="fig1"><div class="lab">Utgifter</div><div class="mid" id="exp">—</div></div>
     </div>
+    <div class="figs pfigs"><!-- v1.5 FR-15 -->
+      <div class="fig1"><div class="lab" id="p1lab">Oscar saldo</div><div class="mid" id="p1bal">—</div></div>
+      <div class="fig1"><div class="lab" id="p2lab">Bella saldo</div><div class="mid" id="p2bal">—</div></div>
+    </div>
     <div class="status" id="status" role="status">Laddar din kassabok…</div>
   </div>
 </header>
@@ -202,6 +209,12 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
         <button type="button" data-t="expense" aria-pressed="true">Utgift</button>
         <button type="button" data-t="income" aria-pressed="false">Inkomst</button>
         <button type="button" data-t="saving" aria-pressed="false">Sparande</button>
+      </div>
+      <label id="wholab">Vem</label>
+      <div class="seg seg3" id="who" role="group" aria-labelledby="wholab">
+        <button type="button" data-o="p1" aria-pressed="false">Oscar</button>
+        <button type="button" data-o="p2" aria-pressed="false">Bella</button>
+        <button type="button" data-o="shared" aria-pressed="true">Gemensamt</button>
       </div>
       <div class="row2">
         <div><label for="amt">Belopp</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
@@ -272,10 +285,10 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.4.2"></script>
-<script src="config.js?v=1.4.2"></script>
-<script src="core.js?v=1.4.2"></script>
-<script src="sync.js?v=1.4.2"></script>
-<script src="app.js?v=1.4.2"></script>
+<script src="vendor/supabase.js?v=1.5.0"></script>
+<script src="config.js?v=1.5.0"></script>
+<script src="core.js?v=1.5.0"></script>
+<script src="sync.js?v=1.5.0"></script>
+<script src="app.js?v=1.5.0"></script>
 </body>
 </html>

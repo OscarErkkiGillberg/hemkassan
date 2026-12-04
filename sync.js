@@ -8,12 +8,14 @@ const ms = iso => { const n = Date.parse(iso); return Number.isFinite(n) ? n : 0
 // Local transaction  <->  database row
 function toRow(t) {
   return {id: t.id, date: t.date, type: t.type, amount: t.amount, category: t.category, note: t.note || '',
-    created_at: t.createdAt, client_updated_at: t.updatedAt, deleted: !!t.deleted};
+    created_at: t.createdAt, client_updated_at: t.updatedAt, deleted: !!t.deleted,
+    owner: ['p1', 'p2'].includes(t.owner) ? t.owner : 'shared'}; // v1.5
 }
 function fromRow(r) {
   return {id: r.id, date: String(r.date).slice(0, 10), type: r.type, amount: Number(r.amount), category: r.category,
     note: r.note || '', createdAt: new Date(r.created_at).toISOString(),
-    updatedAt: new Date(r.client_updated_at).toISOString(), deleted: !!r.deleted};
+    updatedAt: new Date(r.client_updated_at).toISOString(), deleted: !!r.deleted,
+    owner: ['p1', 'p2'].includes(r.owner) ? r.owner : 'shared'};
 }
 
 // A local change: stamp updatedAt strictly later than the previous version (AC-12.3),
