@@ -206,7 +206,7 @@ const SHOPS = [
   ['e', 'Transport', 'vasttrafik|sl|skanetrafiken|ostgotatrafiken|sj|preem|circle k|okq8|st1|ingo|shell|easypark|parkering|bolt|uber|biltema'],
   ['e', 'Kläder', 'kappahl|stadium|lindex|hm|h m|zalando|dressmann|cubus|intersport|jack jones|vero moda|boozt'],
   ['e', 'Hälsa', 'apotek|apoteket|kronans|hjartat|vardcentral|tandlak|folktandvarden|barber|frisor|frisersalong|sats|friskis|nordic wellness|gym'],
-  ['e', 'Barn', 'jollyroom|babyland|lekia|br leksaker|polarn|barnklader'],
+  ['e', 'Barn', 'jollyroom|familjeradgiv|babyland|lekia|br leksaker|polarn|barnklader'],
   ['e', 'Nöje', 'systembolaget|dollarstore|eko|filmstaden|sf bio|ticketmaster|tickster|steam|playstation|nintendo'],
   ['e', 'Abonnemang', 'netflix|hbomax|hbo max|hbo|amazon prime|prime video|spotify|viaplay|tv4|disney|youtube|storytel|bookbeat|openai|chatgpt|google|microsoft|apple com|icloud|adobe'],
   ['e', 'Försäkring', 'trygg hansa|bliwa|folksam|lansforsakringar|if skadeforsakring|dina forsakringar|moderna forsakringar|gjensidige|skandia|svedea|hedvig'],
