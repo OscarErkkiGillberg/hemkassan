@@ -324,7 +324,7 @@ $('#impfile').onchange = async () => {
   try {
     const rows = await IMP.readBankFile(f.name, await f.arrayBuffer(), HK.parseAmount);
     const sug = rows.map(r => IMP.suggest(r, S));
-    imp = {rows, choice: [...sug], orig: sug, on: rows.map(r => !TXM[r.id])}; // AC-16.5
+    imp = {rows, choice: [...sug], orig: sug, on: rows.map(r => !TXM[r.id] && !IMP.isOwnTransfer(r))}; // AC-16.5, AC-16.9
     $('#impok').textContent = '';
     renderImport();
   } catch (err) {
@@ -335,7 +335,8 @@ $('#impfile').onchange = async () => {
 function impOptions(r, sel) { // AC-16.2
   const o = c => `<option value="${esc(c)}"${c === sel ? ' selected' : ''}>${esc(c)}</option>`;
   if (r.type === 'income') return S.categories.income.map(o).join('');
-  return `<optgroup label="Utgift">${S.categories.expense.map(o).join('')}</optgroup><optgroup label="Till sparande">${
+  const fresh = IMP.missingCats(S, IMP.NEW_CATS).map(c => `<option value="${esc(c)}"${c === sel ? ' selected' : ''}>${esc(c)} (ny)</option>`).join(''); // AC-16.8
+  return `<optgroup label="Utgift">${S.categories.expense.map(o).join('')}${fresh}</optgroup><optgroup label="Till sparande">${
     S.categories.saving.map(a => `<option value="s:${esc(a)}"${'s:' + a === sel ? ' selected' : ''}>${esc(a)}</option>`).join('')}</optgroup>`;
 }
 function renderImport() {
@@ -372,10 +373,12 @@ $('#imprev').onclick = e => {
   if (e.target.id === 'impcancel') { imp = null; renderImport(); }
   if (e.target.id === 'impgo') { // AC-16.4
     const who = $('#impwho').value, picks = []; let n = 0, bad = 0, last = null;
+    const used = imp.choice.filter((c, i) => imp.on[i] && !TXM[imp.rows[i].id]);
+    const add = IMP.missingCats(S, used), S2 = add.length ? IMP.addCats(S, add) : S; // AC-16.8
     imp.rows.forEach((r, i) => {
       if (!imp.on[i] || TXM[r.id]) return;
       let t;
-      try { t = HK.validateTransaction(IMP.toTransaction(r, imp.choice[i], who), S); } catch (err) { bad++; return; }
+      try { t = HK.validateTransaction(IMP.toTransaction(r, imp.choice[i], who), S2); } catch (err) { bad++; return; }
       TXM[t.id] = SYNC.stamp({...t, deleted: false}, null); markPending(t.id);
       if (imp.choice[i] !== imp.orig[i]) picks.push({type: r.type, key: r.key, choice: imp.choice[i]}); // learn only real changes
       n++;
@@ -384,7 +387,7 @@ $('#imprev').onclick = e => {
     imp = null; renderImport();
     if (last) month = last.slice(0, 7);
     $('#impok').textContent = `Importerade ${n} ${n === 1 ? 'post' : 'poster'}.` + (bad ? ` ${bad} kunde inte sparas.` : '');
-    if (picks.length) putSettings({...S, rules: IMP.learn(S.rules, picks)}); else changed(); // learning syncs like settings
+    if (picks.length || S2 !== S) putSettings({...S2, rules: IMP.learn(S2.rules, picks)}); else changed(); // learning syncs like settings
   }
 };
 

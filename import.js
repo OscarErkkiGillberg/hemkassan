@@ -196,12 +196,63 @@ async function readBankFile(name, buf, parseAmount) {
 /* ---------- suggestions and learned rules ---------- */
 
 const RULES_MAX = 150;
+
+// v1.8 AC-16.7: built-in list of common Swedish shops/payees. Shop names only, never personal data.
+// [row type ('e' expense, 'i' income), choice, keywords]. A keyword matches whole words in order;
+// a keyword word longer than 3 letters also matches the start of a word ("barber" -> "BARBERSHO").
+const SHOPS = [
+  ['e', 'Matvaror', 'ica|coop|willys|hemkop|lidl|city gross|netto|tempo|mathem|matsmart|matse|hemmakvall'],
+  ['e', 'Restaurang', 'foodora|wolt|uber eats|espresso house|wayne|starbucks|max burgers|max hamburgare|mcdonalds|burger king|subway|sushi|pizzeria|pizza|pub|restaurang|cafe|kafe|bar'],
+  ['e', 'Transport', 'vasttrafik|sl|skanetrafiken|ostgotatrafiken|sj|preem|circle k|okq8|st1|ingo|shell|easypark|parkering|bolt|uber|biltema'],
+  ['e', 'Kläder', 'kappahl|stadium|lindex|hm|h m|zalando|dressmann|cubus|intersport|jack jones|vero moda|boozt'],
+  ['e', 'Hälsa', 'apotek|apoteket|kronans|hjartat|vardcentral|tandlak|folktandvarden|barber|frisor|frisersalong|sats|friskis|nordic wellness|gym'],
+  ['e', 'Barn', 'jollyroom|babyland|lekia|br leksaker|polarn|barnklader'],
+  ['e', 'Nöje', 'systembolaget|filmstaden|sf bio|ticketmaster|tickster|steam|playstation|nintendo'],
+  ['e', 'Abonnemang', 'netflix|hbomax|hbo max|hbo|amazon prime|prime video|spotify|viaplay|tv4|disney|youtube|storytel|bookbeat|openai|chatgpt|google|microsoft|apple com|icloud|adobe'],
+  ['e', 'Försäkring', 'trygg hansa|bliwa|folksam|lansforsakringar|if skadeforsakring|dina forsakringar|moderna forsakringar|gjensidige|skandia|svedea|hedvig'],
+  ['e', 'Räkningar', 'unionen|akassa|a kassa|kommunal|telia|tele2|telenor|comviq|halebop|vattenfall|ellevio|eon|tibber|csn|skatteverket'],
+  ['e', 'Boende', 'ikea|bauhaus|hornbach|byggmax|jula|clas ohlson'],
+  ['e', 's:Fonder', 'lysa'],
+  ['e', 's:Aktier', 'avanza|nordnet'],
+  ['i', 'Bidrag', 'barnbidrag|forsakringskassan|bostadsbidrag'],
+  ['i', 'Övrigt', 'swish mottagen'],
+].map(([t, choice, kw]) => ({t, choice, kws: kw.split('|').map(k => k.split(' '))}));
+// v1.8 AC-16.8: categories the list may create in the household when a row using them is imported
+const NEW_CATS = ['Abonnemang', 'Försäkring'];
+// v1.8 AC-16.9: money moved between the user's own accounts starts unticked
+const OWN_TRANSFER = [['overforing', 'via', 'internet'], ['egen', 'overforing']];
+
+const words = t => norm(t).replace(/[åä]/g, 'a').replace(/ö/g, 'o').replace(/[éè]/g, 'e').replace(/ü/g, 'u').split(/[^a-z0-9]+/).filter(Boolean);
+const wordHit = (k, w) => w === k || (k.length > 3 && w.startsWith(k));
+function hasPhrase(ws, kw) {
+  for (let i = 0; i + kw.length <= ws.length; i++) if (kw.every((k, j) => wordHit(k, ws[i + j]))) return true;
+  return false;
+}
+function shopChoices(text, type) { // all matching choices, list order
+  const ws = words(text), t = type === 'income' ? 'i' : 'e';
+  return SHOPS.filter(s => s.t === t && s.kws.some(kw => hasPhrase(ws, kw))).map(s => s.choice);
+}
+const isOwnTransfer = row => { const ws = words(row.text); return OWN_TRANSFER.some(kw => hasPhrase(ws, kw)); };
+function missingCats(settings, choices) { // NEW_CATS chosen but not yet in the household
+  return NEW_CATS.filter(c => choices.includes(c) && !settings.categories.expense.includes(c));
+}
+function addCats(settings, names) { // inserted before "Övrigt" so it stays last
+  const list = [...settings.categories.expense];
+  for (const n of names) {
+    if (list.some(c => c.toLocaleLowerCase('sv-SE') === n.toLocaleLowerCase('sv-SE'))) continue;
+    const at = list.indexOf('Övrigt'); list.splice(at < 0 ? list.length : at, 0, n);
+  }
+  return {...settings, categories: {...settings.categories, expense: list}};
+}
+
 // choice: a category name, or 's:' + savings account (expense rows only)
 function suggest(row, settings) {
   const learned = (settings.rules || {})[(row.type === 'income' ? 'i:' : 'e:') + row.key];
   const ok = c => row.type === 'income' ? settings.categories.income.includes(c)
-    : settings.categories.expense.includes(c) || (c.startsWith('s:') && settings.categories.saving.includes(c.slice(2)));
+    : settings.categories.expense.includes(c) || NEW_CATS.includes(c) || (c.startsWith('s:') && settings.categories.saving.includes(c.slice(2)));
   if (learned && ok(learned)) return learned;
+  const shop = shopChoices(row.text || '', row.type).find(ok);
+  if (shop) return shop;
   if (row.type === 'income') return settings.categories.income[0];
   return settings.categories.expense.includes('Övrigt') ? 'Övrigt' : settings.categories.expense[settings.categories.expense.length - 1];
 }
@@ -222,6 +273,6 @@ function toTransaction(row, choice, owner) { // -> data for HK.validateTransacti
     category: saving ? choice.slice(2) : choice, note: row.text, owner};
 }
 
-const IMP = {ImportError, MAX_ROWS, RULES_MAX, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
+const IMP = {ImportError, MAX_ROWS, RULES_MAX, NEW_CATS, shopChoices, isOwnTransfer, missingCats, addCats, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
 if (typeof module !== 'undefined' && module.exports) module.exports = IMP; else root.IMP = IMP;
 })(typeof self !== 'undefined' ? self : this);
