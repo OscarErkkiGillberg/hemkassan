@@ -62,7 +62,7 @@ function shiftMonth(month, n) {
 /* ---------- settings ---------- */
 
 function defaultSettings() {
-  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE},
+  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE}, rules: {},
     categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
@@ -76,6 +76,9 @@ function settingsFrom(d) {
   if (d.savingsStart && typeof d.savingsStart === 'object') // v1.4: start balance per savings account
     for (const [k, v] of Object.entries(d.savingsStart))
       if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && validMonth(v.month)) s.savingsStart[k] = {amount: v.amount, month: v.month};
+  if (d.rules && typeof d.rules === 'object') // v1.7 FR-16: learned import categories
+    for (const [k, v] of Object.entries(d.rules).slice(-150))
+      if (/^[ie]:/.test(k) && k.length <= 42 && typeof v === 'string' && v.length <= 32) s.rules[k] = v;
   if (d.people && typeof d.people === 'object') // v1.5: display names
     for (const k of ['p1', 'p2']) { const n = String(d.people[k] ?? '').trim(); if (n && n.length <= 20) s.people[k] = n; }
   return s;

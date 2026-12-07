@@ -114,6 +114,13 @@ html{-webkit-text-size-adjust:100%}
 .pfigs{margin-top:12px}.pfigs .mid{font-size:20px}
 .top .mid.neg{color:light-dark(#9a3a00,var(--over))}
 .tx .w{font-size:12px;color:var(--mute)}
+.ihead{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:6px 0 8px;font-size:14px}
+.ir{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.ir input[type=checkbox]{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--sky)}
+.ir .it{overflow-wrap:anywhere;font-size:14px}.ir .it small{display:block;color:var(--mute);font-size:12px}
+.ir .ia{font-weight:600;white-space:nowrap;font-size:14px}.ir .ia.in{color:var(--inc)}
+.ir select{grid-column:2/-1}
+.ir.done{opacity:.5}.ir.done select{display:none}
 .tx .a.sv{color:var(--ok)}
 .gate{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;background:var(--band);color:var(--bandink);padding:max(40px,env(safe-area-inset-top)) 16px 40px}
 .gatebox{width:100%;max-width:420px;background:var(--bg);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 10px 40px #0002}
@@ -233,6 +240,19 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div id="budgets"></div>
     </section>
 
+    <section class="card" id="impcard"><!-- v1.7 FR-16 -->
+      <h2>Importera från banken</h2>
+      <p class="small" style="margin-top:0">Exportera kontohändelser från Swedbank eller Nordea som Excel (.xlsx) eller CSV och välj filen här. Du granskar allt innan något sparas.</p>
+      <div class="row2">
+        <div><label for="impwho">Vems konto?</label><select id="impwho"><option value="p1">Oscar</option><option value="p2">Bella</option></select></div>
+        <div><label>&nbsp;</label><button type="button" id="imppick" style="width:100%">Välj fil…</button></div>
+      </div>
+      <input type="file" id="impfile" hidden accept=".xlsx,.csv,.txt,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+      <div class="err" id="imperr" role="alert"></div>
+      <div class="ok" id="impok" role="status"></div>
+      <div id="imprev"></div>
+    </section>
+
     <section class="card">
       <div class="head"><h2>Sparkonton</h2><button id="aedit" type="button">Ändra</button></div>
       <div id="accounts"></div>
@@ -287,10 +307,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.6.0"></script>
-<script src="config.js?v=1.6.0"></script>
-<script src="core.js?v=1.6.0"></script>
-<script src="sync.js?v=1.6.0"></script>
-<script src="app.js?v=1.6.0"></script>
+<script src="vendor/supabase.js?v=1.7.0"></script>
+<script src="config.js?v=1.7.0"></script>
+<script src="core.js?v=1.7.0"></script>
+<script src="sync.js?v=1.7.0"></script>
+<script src="import.js?v=1.7.0"></script>
+<script src="app.js?v=1.7.0"></script>
 </body>
 </html>

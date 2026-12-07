@@ -100,6 +100,7 @@ function render() {
     $('#' + k + 'lab').textContent = S.people[k] + ' saldo';
     $('#' + k + 'bal').textContent = money(P[k]); $('#' + k + 'bal').classList.toggle('neg', P[k] < 0);
     $(`#who [data-o=${k}]`).textContent = S.people[k];
+    $(`#impwho option[value=${k}]`).textContent = S.people[k];
   }
   setOwner(ownerChosen ? owner : D.me || 'p1');
   renderSavings();
@@ -314,6 +315,79 @@ $('#csv').onclick = async () => {
   }
 };
 
+/* ---------- FR-16 import from bank file (v1.7) ---------- */
+let imp = null; // {rows, choice[], orig[] (suggested), on[]}
+$('#imppick').onclick = () => { $('#impfile').value = ''; $('#impfile').click(); };
+$('#impfile').onchange = async () => {
+  const f = $('#impfile').files[0]; if (!f) return;
+  $('#imperr').textContent = ''; $('#impok').textContent = 'Läser filen…'; $('#imprev').innerHTML = ''; imp = null;
+  try {
+    const rows = await IMP.readBankFile(f.name, await f.arrayBuffer(), HK.parseAmount);
+    const sug = rows.map(r => IMP.suggest(r, S));
+    imp = {rows, choice: [...sug], orig: sug, on: rows.map(r => !TXM[r.id])}; // AC-16.5
+    $('#impok').textContent = '';
+    renderImport();
+  } catch (err) {
+    $('#impok').textContent = '';
+    $('#imperr').textContent = err instanceof IMP.ImportError ? err.message : 'Kunde inte läsa filen. Exportera från banken som Excel (.xlsx) eller CSV och försök igen.';
+  }
+};
+function impOptions(r, sel) { // AC-16.2
+  const o = c => `<option value="${esc(c)}"${c === sel ? ' selected' : ''}>${esc(c)}</option>`;
+  if (r.type === 'income') return S.categories.income.map(o).join('');
+  return `<optgroup label="Utgift">${S.categories.expense.map(o).join('')}</optgroup><optgroup label="Till sparande">${
+    S.categories.saving.map(a => `<option value="s:${esc(a)}"${'s:' + a === sel ? ' selected' : ''}>${esc(a)}</option>`).join('')}</optgroup>`;
+}
+function renderImport() {
+  if (!imp) { $('#imprev').innerHTML = ''; return; }
+  const done = imp.rows.filter(r => TXM[r.id]).length, n = imp.on.filter((x, i) => x && !TXM[imp.rows[i].id]).length;
+  $('#imprev').innerHTML = `<div class="ihead"><span>${imp.rows.length} rader${done ? ` · ${done} redan importerade` : ''}</span>
+      <button type="button" class="link" id="impall">Markera alla</button><button type="button" class="link" id="impnone">Avmarkera alla</button></div>
+    <div id="improws">${imp.rows.map((r, i) => {
+      const d = !!TXM[r.id];
+      return `<div class="ir${d ? ' done' : ''}"><input type="checkbox" data-i="${i}" aria-label="Importera ${esc(r.text)}"${imp.on[i] && !d ? ' checked' : ''}${d ? ' disabled' : ''}>
+        <div class="it">${esc(r.text || '(ingen text)')}<small>${esc(r.date)}${d ? ' · redan importerad' : ''}</small></div>
+        <div class="ia ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(money(r.amount))}</div>
+        ${d ? '' : `<select data-i="${i}" aria-label="Kategori för ${esc(r.text)}">${impOptions(r, imp.choice[i])}</select>`}</div>`;
+    }).join('')}</div>
+    <div class="acts" style="margin-top:12px"><button class="pri" type="button" id="impgo"${n ? '' : ' disabled'}>Importera ${n} ${n === 1 ? 'post' : 'poster'}</button><button type="button" id="impcancel">Avbryt</button></div>`;
+}
+$('#imprev').onchange = e => {
+  const i = Number(e.target.dataset.i); if (!imp || Number.isNaN(i)) return;
+  if (e.target.type === 'checkbox') imp.on[i] = e.target.checked;
+  else { // same shop elsewhere in the file follows, unless that row was changed by hand
+    const r = imp.rows[i], v = e.target.value;
+    imp.rows.forEach((x, j) => {
+      if (j === i || x.key !== r.key || x.type !== r.type || imp.choice[j] !== imp.orig[j]) return;
+      imp.choice[j] = v; const sel = $(`#improws select[data-i="${j}"]`); if (sel) sel.value = v;
+    });
+    imp.choice[i] = v;
+  }
+  const n = imp.on.filter((x, j) => x && !TXM[imp.rows[j].id]).length;
+  $('#impgo').textContent = `Importera ${n} ${n === 1 ? 'post' : 'poster'}`; $('#impgo').disabled = !n;
+};
+$('#imprev').onclick = e => {
+  if (!imp) return;
+  if (e.target.id === 'impall' || e.target.id === 'impnone') { imp.on = imp.on.map(() => e.target.id === 'impall'); renderImport(); }
+  if (e.target.id === 'impcancel') { imp = null; renderImport(); }
+  if (e.target.id === 'impgo') { // AC-16.4
+    const who = $('#impwho').value, picks = []; let n = 0, bad = 0, last = null;
+    imp.rows.forEach((r, i) => {
+      if (!imp.on[i] || TXM[r.id]) return;
+      let t;
+      try { t = HK.validateTransaction(IMP.toTransaction(r, imp.choice[i], who), S); } catch (err) { bad++; return; }
+      TXM[t.id] = SYNC.stamp({...t, deleted: false}, null); markPending(t.id);
+      if (imp.choice[i] !== imp.orig[i]) picks.push({type: r.type, key: r.key, choice: imp.choice[i]}); // learn only real changes
+      n++;
+      if (!last || t.date > last) last = t.date;
+    });
+    imp = null; renderImport();
+    if (last) month = last.slice(0, 7);
+    $('#impok').textContent = `Importerade ${n} ${n === 1 ? 'post' : 'poster'}.` + (bad ? ` ${bad} kunde inte sparas.` : '');
+    if (picks.length) putSettings({...S, rules: IMP.learn(S.rules, picks)}); else changed(); // learning syncs like settings
+  }
+};
+
 /* =====================================================================
    Cloud: login (FR-11), household (FR-11), sync (FR-12)
    ===================================================================== */
@@ -435,7 +509,7 @@ async function enter(user) {
 }
 
 function openApp() {
-  saveLocal(); show('appview'); resetForm(true); render();
+  saveLocal(); show('appview'); resetForm(true); render(); $('#impwho').value = D.me || 'p1';
   subscribe(); scheduleSync(0);
 }
 
