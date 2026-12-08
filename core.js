@@ -125,6 +125,56 @@ function addCategory(settings, kind, name) { // FR-7
   return {...settings, categories: {...settings.categories, [kind]: [...settings.categories[kind], name]}};
 }
 
+// FR-18 (v1.10): apply "Ändra kategorier" to the expense or income list.
+// rows = the full list in its new order: [{orig, name, remove, moveTo}] (orig null = new; moveTo = orig of a kept row).
+// Returns {settings, moved}; moved = live transactions whose category changed (the caller stamps and syncs them).
+function editCategories(settings, txs, kind, rows) {
+  if (kind !== 'expense' && kind !== 'income') throw new ValidationError('Välj utgift eller inkomst.');
+  const lower = s => s.toLocaleLowerCase('sv-SE');
+  // old name -> new name (rename or move), or null (removed, nothing to move). A Map, so names like
+  // "constructor" or "__proto__" are never confused with built-in object properties.
+  const kept = [], seen = new Set(), map = new Map();
+  const finalName = orig => { const r = rows.find(x => x.orig === orig && !x.remove && String(x.name || '').trim()); return r ? String(r.name).trim() : null; };
+  for (const r of rows) {
+    if (r.remove) continue;
+    const name = String(r.name || '').trim();
+    if (!name) { if (!r.orig) continue; throw new ValidationError('Skriv ett namn på kategorin.'); }
+    if (name.length > CATEGORY_MAX) throw new ValidationError(`Namnet får vara högst ${CATEGORY_MAX} tecken.`);
+    if (seen.has(lower(name))) throw new ValidationError(`Det finns redan en kategori som heter ${name}.`);
+    seen.add(lower(name)); kept.push(name);
+    if (r.orig && r.orig !== name) map.set(r.orig, name); // AC-18.1
+  }
+  if (!kept.length) throw new ValidationError('Det måste finnas minst en kategori.'); // AC-18.4
+  const live = txs.filter(t => !t.deleted && t.type === kind);
+  const templates = settings.recurring || [];
+  for (const r of rows) if (r.remove && r.orig) { // AC-18.2
+    const used = live.some(t => t.category === r.orig) || templates.some(t => t.type === kind && t.category === r.orig);
+    const target = r.moveTo ? finalName(r.moveTo) : null;
+    if (used && !target) throw new ValidationError(`Välj vart posterna för ${r.orig} ska flyttas.`);
+    map.set(r.orig, target); // null: nothing used it; its budget and learned rules go away
+  }
+  const to = c => (map.has(c) ? map.get(c) : c);
+  const moved = live.filter(t => map.get(t.category)).map(t => ({...t, category: map.get(t.category)}));
+  let budgets = settings.budgets;
+  if (kind === 'expense') { // renamed with the category; a removed one is added to its target's budget
+    const sum = new Map();
+    for (const [cat, v] of Object.entries(settings.budgets)) {
+      const dest = to(cat);
+      if (dest && kept.includes(dest)) sum.set(dest, (sum.get(dest) || 0) + v);
+    }
+    budgets = Object.fromEntries(sum);
+  }
+  const prefix = kind === 'expense' ? 'e:' : 'i:', rules = {};
+  for (const [k, v] of Object.entries(settings.rules || {})) {
+    if (!k.startsWith(prefix) || v.startsWith('s:') || !map.has(v)) { rules[k] = v; continue; }
+    if (map.get(v)) rules[k] = map.get(v);
+  }
+  const recurring = templates.map(t => t.type === kind && map.get(t.category) ? {...t, category: map.get(t.category)} : t);
+  // renamed: old -> new for every category whose entries now live under another name (used for open forms)
+  const renamed = new Map([...map].filter(([, v]) => v));
+  return {settings: {...settings, categories: {...settings.categories, [kind]: kept}, budgets, rules, recurring}, moved, renamed};
+}
+
 function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
   const out = {};
   for (const [cat, v] of Object.entries(raw || {})) {
@@ -364,6 +414,6 @@ function toCsv(txs, settings = defaultSettings()) {
 const HK = {DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv,
-  SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};
+  editCategories, SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;
 })(typeof self !== 'undefined' ? self : this);

@@ -133,6 +133,9 @@ html{-webkit-text-size-adjust:100%}
 .rec .ra{font-weight:600;white-space:nowrap;font-size:15px;font-variant-numeric:tabular-nums}.rec .ra.in{color:var(--inc)}.rec .ra.sv{color:var(--ok)}
 .rec.ed{display:block;padding:12px 0}.rec.ed .rh{font-weight:600;margin-bottom:8px;overflow-wrap:anywhere}
 .tx .rp{color:var(--mute);font-size:13px}
+.ced{display:grid;grid-template-columns:minmax(0,1fr) 44px 44px 44px;gap:4px;align-items:center;margin-bottom:6px}
+.ced button{padding:0;min-width:0}.ced.rm input{text-decoration:line-through;opacity:.5}
+.ced .cmv{grid-column:1/-1;margin:2px 0 6px}.ced .cmv label{font-size:13px}
 button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--ok);text-decoration:underline}
 .ok{color:var(--inc);font-size:14px;min-height:1.4em}
 .code{font:600 24px/1.2 ui-monospace,monospace;letter-spacing:.06em;user-select:all}
@@ -276,6 +279,9 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div class="row2"><select id="nctype" aria-label="Kategorityp"><option value="expense">Utgift</option><option value="income">Inkomst</option></select><input id="ncname" maxlength="30" placeholder="Namn"></div>
       <button type="button" id="ncadd">Lägg till</button>
       <div class="err" id="ncerr"></div>
+      <label for="cetype" style="margin-top:8px">Ändra kategorier</label><!-- v1.10 FR-18 -->
+      <div class="row2"><select id="cetype" aria-label="Vilka kategorier"><option value="expense">Utgift</option><option value="income">Inkomst</option></select><button type="button" id="ceedit">Ändra</button></div>
+      <div id="cats"></div>
     </details>
 
     <section class="card" id="hhbox" hidden>
@@ -319,11 +325,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.9.0"></script>
-<script src="config.js?v=1.9.0"></script>
-<script src="core.js?v=1.9.0"></script>
-<script src="sync.js?v=1.9.0"></script>
-<script src="import.js?v=1.9.0"></script>
-<script src="app.js?v=1.9.0"></script>
+<script src="vendor/supabase.js?v=1.10.0"></script>
+<script src="config.js?v=1.10.0"></script>
+<script src="core.js?v=1.10.0"></script>
+<script src="sync.js?v=1.10.0"></script>
+<script src="import.js?v=1.10.0"></script>
+<script src="app.js?v=1.10.0"></script>
 </body>
 </html>

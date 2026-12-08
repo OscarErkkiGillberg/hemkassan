@@ -308,6 +308,7 @@ $('#budgets').onclick = e => {
     document.querySelectorAll('#budgets input').forEach(i => { raw[i.dataset.cat] = i.value; });
     let budgets;
     try { budgets = HK.parseBudgets(raw, S); } catch (err) { $('#berr').textContent = err.message; return; } // AC-6.3
+    for (const [c, v] of Object.entries(S.budgets || {})) if (!(c in raw) && !(c in budgets)) budgets[c] = v; // added/renamed on the other phone while open
     editBud = false; putSettings({...S, budgets});
   }
 };
@@ -361,6 +362,64 @@ $('#ncadd').onclick = () => {
   try { next = HK.addCategory(S, $('#nctype').value, $('#ncname').value); }
   catch (err) { $('#ncerr').textContent = err.message; return; }
   $('#ncname').value = ''; $('#ncerr').textContent = ''; putSettings(next);
+};
+
+/* ---------- v1.10 FR-18 manage categories ---------- */
+let editCat = null; // 'expense' | 'income' while editing
+const catUse = (kind, c) => ({n: visibleTx().filter(t => t.type === kind && t.category === c).length,
+  r: (S.recurring || []).filter(t => t.type === kind && t.category === c).length});
+function renderCatEdit() {
+  const box = $('#cats');
+  if (!editCat) { box.innerHTML = ''; return; }
+  box.innerHTML = `<p class="small" style="margin:4px 0 8px">Byt namn, ändra ordning med ↑ ↓ eller ta bort med ×. Poster, budget och återkommande följer med.</p>
+    <div id="crows">${S.categories[editCat].map(c => `<div class="ced" data-orig="${esc(c)}">
+      <input aria-label="Kategorinamn" maxlength="30" value="${esc(c)}">
+      <button type="button" data-cm="up" aria-label="Flytta ${esc(c)} upp">↑</button><button type="button" data-cm="down" aria-label="Flytta ${esc(c)} ned">↓</button>
+      <button type="button" data-cm="rm" aria-label="Ta bort ${esc(c)}">×</button></div>`).join('')}</div>
+    <div class="err" id="cerr" role="alert"></div>
+    <div class="acts"><button class="pri" type="button" id="csave">Spara</button><button type="button" id="ccancel">Avbryt</button></div>`;
+}
+$('#ceedit').onclick = () => { editCat = $('#cetype').value; renderCatEdit(); };
+$('#cetype').onchange = () => { if (editCat) { editCat = $('#cetype').value; renderCatEdit(); } };
+$('#cats').onclick = e => {
+  if (e.target.id === 'ccancel') { editCat = null; renderCatEdit(); return; }
+  const b = e.target.closest('[data-cm]');
+  if (b) {
+    const row = b.parentElement, cm = b.dataset.cm;
+    if (cm === 'up' && row.previousElementSibling) row.parentElement.insertBefore(row, row.previousElementSibling);
+    if (cm === 'down' && row.nextElementSibling) row.parentElement.insertBefore(row.nextElementSibling, row);
+    if (cm === 'rm') { // AC-18.2: a used category needs a target
+      row.classList.toggle('rm'); const rm = row.classList.contains('rm');
+      b.textContent = rm ? '↶' : '×'; b.setAttribute('aria-label', (rm ? 'Ångra borttagning av ' : 'Ta bort ') + row.dataset.orig);
+      row.querySelector('.cmv')?.remove();
+      const {n, r} = catUse(editCat, row.dataset.orig);
+      if (rm && (n || r)) {
+        const what = [n ? `${n} ${n === 1 ? 'post' : 'poster'}` : '', r ? `${r} återkommande` : ''].filter(Boolean).join(' och ');
+        const others = [...document.querySelectorAll('#crows .ced:not(.rm)')].map(r => r.dataset.orig);
+        row.insertAdjacentHTML('beforeend', `<div class="cmv"><label>Flytta ${what} till:</label><select aria-label="Flytta poster från ${esc(row.dataset.orig)} till">${
+          others.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></div>`);
+      }
+    }
+    b.focus(); return;
+  }
+  if (e.target.id === 'csave') {
+    const live = S.categories[editCat];
+    const rows = [...document.querySelectorAll('#crows .ced')].filter(r => live.includes(r.dataset.orig)) // renamed/removed on the other phone meanwhile
+      .map(r => ({orig: r.dataset.orig, name: r.querySelector('input').value,
+        remove: r.classList.contains('rm'), moveTo: r.querySelector('.cmv select')?.value}));
+    for (const r of rows) if (r.moveTo && !live.includes(r.moveTo)) r.moveTo = undefined;
+    for (const c of S.categories[editCat]) if (!rows.some(r => r.orig === c)) rows.push({orig: c, name: c}); // added on the other phone meanwhile
+    let res;
+    try { res = HK.editCategories(S, Object.values(TXM), editCat, rows); }
+    catch (err) { if (!(err instanceof HK.ValidationError)) throw err; $('#cerr').textContent = err.message; return; }
+    for (const t of res.moved) { TXM[t.id] = SYNC.stamp(t, TXM[t.id]); markPending(t.id); } // AC-18.5
+    if (imp) imp.rows.forEach((r, i) => { // an open import review follows the rename/move
+      if (r.type !== editCat) return;
+      if (res.renamed.has(imp.choice[i])) imp.choice[i] = res.renamed.get(imp.choice[i]);
+      if (res.renamed.has(imp.orig[i])) imp.orig[i] = res.renamed.get(imp.orig[i]);
+    });
+    editCat = null; renderCatEdit(); putSettings(res.settings);
+  }
 };
 
 /* ---------- FR-10 CSV export ---------- */
@@ -644,6 +703,7 @@ async function sync() {
       from = rows[rows.length - 1].server_updated_at;
     }
     if (addDueRecurring()) syncAgain = true; // FR-17: only now, when deletes from the other phone are known
+    adoptOrphans(); // FR-18: an entry saved on the other phone in a category this phone just removed
     if (!D.pending.length) { // AC-11.3 (v1.4.1): everything is confirmed in the cloud -> drop old device copies
       retireOldData();
       try { localStorage.removeItem(V1_BACKUP); } catch (e) {}
@@ -667,6 +727,10 @@ function subscribe() { // AC-12.1: live updates from the other device
 }
 addEventListener('online', () => scheduleSync(0));
 addEventListener('offline', () => { syncState = 'offline'; setStatus(); });
+function adoptOrphans() { // AC-18.4: every category in use stays in the list
+  const u = SYNC.unionCategories(S, null, visibleTx());
+  if (u.changed) putSettings(u.settings);
+}
 const localRecurring = () => { if (!CLOUD && addDueRecurring()) { saveLocal(); render(); } }; // FR-17 device-only
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleSync(0); localRecurring(); } });
 setInterval(() => { scheduleSync(0); localRecurring(); }, 60000);
