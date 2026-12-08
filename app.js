@@ -117,7 +117,7 @@ function render() {
 }
 
 function renderCats() {
-  const sel = $('#cat'), keep = sel.value, list = S.categories[type];
+  const sel = $('#cat'), keep = sel.value, list = S.categories[HK.catKind(type)]; // v1.13: Uttag lists the savings accounts
   sel.innerHTML = list.map(c => `<option>${esc(c)}</option>`).join('');
   if (list.includes(keep)) sel.value = keep;
   const a = $('#acc'), ak = a.value; // v1.6
@@ -132,10 +132,11 @@ function renderCats() {
 function renderList(mt = monthTx()) { // AC-3.2, FR-8
   const rows = HK.sortNewestFirst(HK.filterList(mt, $('#q').value, $('#fcat').value));
   $('#list').innerHTML = rows.length ? rows.map(t => {
-    const d = new Date(t.date + 'T00:00'), inc = t.type === 'income', sav = t.type === 'saving';
+    const d = new Date(t.date + 'T00:00'), inc = t.type === 'income' || t.type === 'withdrawal', sav = t.type === 'saving' || t.type === 'withdrawal';
+    const label = t.type === 'withdrawal' ? 'Uttag från ' + t.category : t.category; // AC-21.4
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
-      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S, t.account))}</span>${isRecurringTx(t) ? ' <span class="rp" title="Återkommande">↻</span>' : ''}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
+      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(label)}"><div class="c">${esc(label)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S, t.account))}</span>${isRecurringTx(t) ? ' <span class="rp" title="Återkommande">↻</span>' : ''}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
       <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : sav ? '' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
@@ -237,7 +238,8 @@ function renderHousehold() {
 function setType(t) {
   type = t;
   document.querySelectorAll('#form .seg button[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
-  $('label[for=cat]').textContent = t === 'saving' ? 'Sparkonto' : 'Kategori';
+  $('label[for=cat]').textContent = t === 'saving' ? 'Sparkonto' : t === 'withdrawal' ? 'Från sparkonto' : 'Kategori';
+  if (t === 'withdrawal') { $('#repf').hidden = true; $('#rep').value = ''; } else if (!editId) $('#repf').hidden = false; // AC-21.1: no Upprepa
   const exp = t === 'expense'; // AC-15.1 (v1.6): expenses = Oscar / Bella / Sparande, others = Oscar / Bella / Gemensamt
   $('#who [data-o=shared]').hidden = exp; $('#who [data-o=savings]').hidden = !exp;
   if ((exp && owner === 'shared') || (!exp && owner === 'savings')) { ownerChosen = false; owner = D.me; }
@@ -245,7 +247,7 @@ function setType(t) {
 }
 function resetForm(full) {
   editId = null; $('#amt').value = ''; $('#note').value = ''; $('#ferr').textContent = '';
-  $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true; $('#repf').hidden = false; $('#rep').value = '';
+  $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true; $('#repf').hidden = type === 'withdrawal'; $('#rep').value = '';
   if (full) $('#date').value = HK.ymd(new Date());
   if (type === 'expense' && owner === 'shared') { ownerChosen = false; setOwner(D.me); } // after editing an old shared expense
 }
@@ -366,7 +368,7 @@ function renderYear() {
     <svg id="ysvg" viewBox="0 0 ${W} ${H}" role="list" aria-label="Inkomster, utgifter och sparande per månad, ${esc(span)}">${g}</svg>
     <div class="yread" id="yread" aria-live="polite"></div>
     <div class="ytot"><span>Inkomster</span><span>${esc(money(T.income))}</span><span>Utgifter</span><span>${esc(money(T.expense))}</span>
-      <span>Sparat</span><span>${esc(money(T.saving))}</span><span><b>Saldo</b></span><span><b>${esc(money(T.balance))}</b></span></div>
+      <span>Sparat</span><span>${esc(money(T.saving - T.withdrawal))}</span><span><b>Saldo</b></span><span><b>${esc(money(T.balance))}</b></span></div>
     ${yearTable('expense', 'Utgifter per kategori')}${yearTable('income', 'Inkomster per kategori')}`;
   yearRead(yearSel ?? 11);
   if (fy !== undefined) box.querySelector(`[data-yi="${fy}"]`)?.focus(); // keep keyboard focus across re-renders

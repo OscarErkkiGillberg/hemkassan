@@ -10,7 +10,12 @@ const DEFAULT_CATEGORIES = {
   saving: ['Bank', 'Aktier', 'Fonder'], // savings accounts (v1.4 FR-14)
 };
 const TYPES = ['income', 'expense', 'saving'];
-const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
+const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande', withdrawal: 'uttag'};
+// v1.13 FR-21: a withdrawal moves money out of a savings account back to a person. It has no category list
+// of its own: its category is the savings account. TYPES stays the three category lists.
+const TX_TYPES = [...TYPES, 'withdrawal'];
+const catKind = type => (type === 'withdrawal' ? 'saving' : type);
+const isSavingsMove = t => t.type === 'saving' || t.type === 'withdrawal';
 const OWNERS = ['p1', 'p2', 'shared', 'savings']; // v1.5 FR-15; savings = expense paid from a savings account (v1.6)
 const DEFAULT_PEOPLE = {p1: 'Oscar', p2: 'Bella'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
@@ -102,12 +107,13 @@ const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).s
 function validateTransaction(data, settings, existing = null) {
   if (!data || typeof data !== 'object') throw new ValidationError('Ogiltig post.');
   const type = data.type;
-  if (!TYPES.includes(type)) throw new ValidationError('Välj utgift, inkomst eller sparande.');
+  if (!TX_TYPES.includes(type)) throw new ValidationError('Välj utgift, inkomst, sparande eller uttag.');
   let amount = data.amount;
   if (!Number.isSafeInteger(amount)) amount = typeof amount === 'number' ? null : parseAmount(amount);
   if (amount === null || amount <= 0) throw new ValidationError('Ange ett belopp större än 0, t.ex. 12,50');
   if (!validDate(data.date)) throw new ValidationError('Välj ett datum.');
-  if (!settings.categories[type].includes(data.category)) throw new ValidationError('Välj en kategori som finns.');
+  if (!settings.categories[catKind(type)].includes(data.category))
+    throw new ValidationError(type === 'withdrawal' ? 'Välj vilket sparkonto pengarna tas ut från.' : 'Välj en kategori som finns.');
   const note = typeof data.note === 'string' ? data.note.trim() : '';
   if (note.length > NOTE_MAX) throw new ValidationError(`Anteckningen får vara högst ${NOTE_MAX} tecken.`);
   const id = typeof data.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(data.id) ? data.id : newId();
@@ -206,14 +212,15 @@ function savingsOverview(txs, settings, month) {
   const names = [...settings.categories.saving];
   const fromSav = t => t.type === 'expense' && t.owner === 'savings' && t.account; // v1.6 AC-15.6
   for (const t of txs) {
-    const n = t.type === 'saving' ? t.category : fromSav(t) ? t.account : null;
+    const n = isSavingsMove(t) ? t.category : fromSav(t) ? t.account : null;
     if (n && !names.includes(n)) names.push(n);
   }
   const accounts = names.map(name => {
     const st = own(settings.savingsStart, name);
     let total = st && st.month <= month ? st.amount : 0, inMonthAmt = 0;
     for (const t of txs) {
-      const v = t.type === 'saving' && t.category === name ? t.amount : fromSav(t) && t.account === name ? -t.amount : 0;
+      const v = t.category === name && t.type === 'saving' ? t.amount : t.category === name && t.type === 'withdrawal' ? -t.amount // v1.13 AC-21.2
+        : fromSav(t) && t.account === name ? -t.amount : 0;
       if (!v) continue;
       const m = t.date.slice(0, 7);
       if (m <= month) total += v;
@@ -256,7 +263,7 @@ function editAccounts(settings, txs, rows, nowMonth) {
     } else if (r.orig && own(settings.goals, r.orig)) put(goals, name, own(settings.goals, r.orig)); // rename keeps the goal
   }
   if (!kept.length) throw new ValidationError('Det måste finnas minst ett sparkonto.');
-  const live = txs.filter(t => !t.deleted && t.type === 'saving');
+  const live = txs.filter(t => !t.deleted && isSavingsMove(t)); // v1.13 AC-21.5: withdrawals too
   const paid = txs.filter(t => !t.deleted && t.type === 'expense' && t.owner === 'savings'); // v1.6
   const keptOrig = new Set(rows.filter(r => r.orig && !r.remove && String(r.name || '').trim()).map(r => r.orig));
   for (const old of settings.categories.saving)
@@ -386,14 +393,15 @@ const sortNewestFirst = txs => [...txs].sort((a, b) => // AC-3.2
   b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
 function totals(txs) { // FR-4: balance = income − expenses; savings shown separately (v1.3.4)
-  let income = 0, expense = 0, saving = 0, fromSavings = 0;
+  let income = 0, expense = 0, saving = 0, fromSavings = 0, withdrawal = 0;
   for (const t of txs) {
     if (t.type === 'income') income += t.amount;
     else if (t.type === 'saving') saving += t.amount;
+    else if (t.type === 'withdrawal') withdrawal += t.amount;
     else { expense += t.amount; if (t.owner === 'savings') fromSavings += t.amount; }
   }
-  // v1.6: expenses paid from savings count in Utgifter but not in Saldo
-  return {income, expense, saving, fromSavings, balance: income - (expense - fromSavings)};
+  // v1.6: expenses paid from savings count in Utgifter but not in Saldo; v1.13: withdrawals raise Saldo (AC-21.3)
+  return {income, expense, saving, fromSavings, withdrawal, balance: income - (expense - fromSavings) + withdrawal};
 }
 
 // AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
@@ -409,9 +417,10 @@ function yearOverview(txs, endMonth) {
     if (t.deleted) continue;
     const m = t.date.slice(0, 7);
     if (idx.has(m)) {
-      inYear.push(t); months[idx.get(m)][t.type] += t.amount; // AC-19.1: expense includes paid-from-savings, as FR-4
-      if (t.type !== 'saving') cat(t).total += t.amount;
-    } else if (m >= prevStart && m < start && t.type !== 'saving') cat(t).prevTotal += t.amount;
+      inYear.push(t); // AC-19.1: expense includes paid-from-savings, as FR-4; AC-21.6: saving = deposits − withdrawals
+      if (t.type === 'withdrawal') months[idx.get(m)].saving -= t.amount; else months[idx.get(m)][t.type] += t.amount;
+      if (t.type === 'income' || t.type === 'expense') cat(t).total += t.amount;
+    } else if (m >= prevStart && m < start && (t.type === 'income' || t.type === 'expense')) cat(t).prevTotal += t.amount;
   }
   const categories = [...cats.values()].filter(c => c.total > 0).map(c => ({...c, avg: Math.round(c.total / 12), // AC-19.3
     change: c.prevTotal > 0 ? Math.round((c.total - c.prevTotal) / c.prevTotal * 100) : null}))
@@ -424,7 +433,7 @@ function personTotals(txs) {
   const own = {p1: 0, p2: 0}; let shared = 0;
   for (const t of txs) {
     if (t.type === 'saving' || t.owner === 'savings') continue; // v1.6: paid from savings, not from a person
-    const v = t.type === 'income' ? t.amount : -t.amount, o = ownerOf(t);
+    const v = t.type === 'income' || t.type === 'withdrawal' ? t.amount : -t.amount, o = ownerOf(t); // v1.13 AC-21.3
     if (o === 'shared') shared += v; else own[o] += v;
   }
   const half = Math.trunc(shared / 2), rest = shared - half; // rest has the odd öre, same sign as shared
@@ -463,7 +472,7 @@ function toCsv(txs, settings = defaultSettings()) {
   ].join(';'))].join('\n');
 }
 
-const HK = {yearOverview, goalStatus, GOAL_MAX, own, put, DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
+const HK = {TX_TYPES, catKind, yearOverview, goalStatus, GOAL_MAX, own, put, DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv,
   editCategories, SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};

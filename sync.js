@@ -71,7 +71,7 @@ function migrateLocal(old, HK, now = Date.now()) {
   const settings = old.settings ? HK.settingsFrom(old.settings) : null;
   const txs = (Array.isArray(old.txs) ? old.txs : [])
     .filter(t => t && !t.deleted && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) && HK.validDate(t.date)
-      && HK.TYPES.includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
+      && (HK.TX_TYPES || HK.TYPES).includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
       && typeof t.category === 'string' && t.category.length >= 1 && t.category.length <= 30)
     .map(t => ({id: t.id, date: t.date, type: t.type, amount: t.amount, category: t.category,
       note: String(t.note || '').slice(0, 120), createdAt: t.createdAt && ms(t.createdAt) ? new Date(t.createdAt).toISOString() : new Date(now).toISOString(),
@@ -91,7 +91,7 @@ function unionCategories(base, extra, usedTxs = []) {
     }
   };
   if (extra) for (const k of Object.keys(out.categories)) for (const c of extra.categories[k] || []) add(k, c);
-  for (const t of usedTxs) add(t.type, t.category);
+  for (const t of usedTxs) add(t.type === 'withdrawal' ? 'saving' : t.type, t.category); // v1.13: a withdrawal's category is a savings account
   return {settings: out, changed};
 }
 

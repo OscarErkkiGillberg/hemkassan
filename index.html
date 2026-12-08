@@ -106,7 +106,7 @@ main.band{padding-bottom:max(clamp(20px,3.5vw,44px),calc(env(safe-area-inset-bot
 .toast{bottom:max(20px,env(safe-area-inset-bottom))}
 html{-webkit-text-size-adjust:100%}
 [hidden]{display:none!important}
-.seg.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg.seg3{grid-template-columns:1fr 1fr 1fr}.seg.seg4{grid-template-columns:repeat(4,1fr)}.seg.seg4 button,#who button{font-size:14px;padding:0 2px}
 .savings{margin-top:18px}
 .savtop{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:8px}
 .savh{font:600 20px/1.1 ui-rounded,system-ui,sans-serif}
@@ -235,10 +235,11 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
   <section>
     <form class="card" id="form" novalidate>
       <h2 id="ftitle">Ny post</h2>
-      <div class="seg seg3" role="group" aria-label="Typ">
+      <div class="seg seg4" role="group" aria-label="Typ">
         <button type="button" data-t="expense" aria-pressed="true">Utgift</button>
         <button type="button" data-t="income" aria-pressed="false">Inkomst</button>
         <button type="button" data-t="saving" aria-pressed="false">Sparande</button>
+        <button type="button" data-t="withdrawal" aria-pressed="false">Uttag</button><!-- v1.13 FR-21 -->
       </div>
       <label id="wholab">Vem</label>
       <div class="seg seg3" id="who" role="group" aria-labelledby="wholab">
@@ -344,11 +345,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.12.0"></script>
-<script src="config.js?v=1.12.0"></script>
-<script src="core.js?v=1.12.0"></script>
-<script src="sync.js?v=1.12.0"></script>
-<script src="import.js?v=1.12.0"></script>
-<script src="app.js?v=1.12.0"></script>
+<script src="vendor/supabase.js?v=1.13.0"></script>
+<script src="config.js?v=1.13.0"></script>
+<script src="core.js?v=1.13.0"></script>
+<script src="sync.js?v=1.13.0"></script>
+<script src="import.js?v=1.13.0"></script>
+<script src="app.js?v=1.13.0"></script>
 </body>
 </html>
