@@ -7,6 +7,9 @@
 const MAX_ROWS = 1000;
 class ImportError extends Error {} // message is Swedish, user-facing (NFR-5)
 const BAD_FILE = 'Kunde inte läsa filen. Exportera från banken som Excel (.xlsx) eller CSV och försök igen.';
+// v1.8.3 AC-16.1: size limits, so a hostile file cannot fill the phone's memory (zip bomb)
+const MAX_FILE = 10 * 1024 * 1024, MAX_UNZIPPED = 50 * 1024 * 1024;
+const TOO_BIG = 'Filen är för stor (max 10 MB). Exportera en kortare period.';
 
 /* ---------- text decoding ---------- */
 
@@ -48,13 +51,27 @@ function splitLine(line, sep) {
 
 /* ---------- XLSX (zip + XML) ---------- */
 
+async function inflate(data, max) { // stops as soon as more than max bytes come out
+  const r = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const parts = []; let n = 0;
+  for (;;) {
+    const {done, value} = await r.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { r.cancel().catch(() => {}); throw new ImportError(TOO_BIG); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 async function unzip(buf) { // -> Map name -> Uint8Array (only the files we need)
   const b = new Uint8Array(buf), v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let eocd = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new ImportError(BAD_FILE);
   const count = v.getUint16(eocd + 10, true); let p = v.getUint32(eocd + 16, true);
-  const files = new Map();
+  const files = new Map(); let total = 0;
   for (let n = 0; n < count; n++) {
     if (v.getUint32(p, true) !== 0x02014b50) throw new ImportError(BAD_FILE);
     const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
@@ -65,9 +82,12 @@ async function unzip(buf) { // -> Map name -> Uint8Array (only the files we need
     if (!/^xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/[^/]+\.xml)$/.test(name)) continue;
     const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
     const data = b.subarray(start, start + csize);
-    if (method === 0) files.set(name, data);
-    else if (method === 8) files.set(name, new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    let out;
+    if (method === 0) out = data;
+    else if (method === 8) out = await inflate(data, MAX_UNZIPPED - total);
     else throw new ImportError(BAD_FILE);
+    total += out.length; if (total > MAX_UNZIPPED) throw new ImportError(TOO_BIG);
+    files.set(name, out);
   }
   return files;
 }
@@ -182,6 +202,7 @@ function rowsFromTable(table, parseAmount) {
 
 async function readBankFile(name, buf, parseAmount) {
   const b = new Uint8Array(buf);
+  if (b.length > MAX_FILE) throw new ImportError(TOO_BIG);
   const isZip = b[0] === 0x50 && b[1] === 0x4b;
   if (/\.xls$/i.test(name) && !isZip) { // old binary Excel, or HTML saved as .xls
     const t = decodeText(b);
@@ -273,6 +294,6 @@ function toTransaction(row, choice, owner) { // -> data for HK.validateTransacti
     category: saving ? choice.slice(2) : choice, note: row.text, owner};
 }
 
-const IMP = {ImportError, MAX_ROWS, RULES_MAX, NEW_CATS, shopChoices, isOwnTransfer, missingCats, addCats, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
+const IMP = {ImportError, MAX_ROWS, MAX_FILE, MAX_UNZIPPED, RULES_MAX, NEW_CATS, shopChoices, isOwnTransfer, missingCats, addCats, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
 if (typeof module !== 'undefined' && module.exports) module.exports = IMP; else root.IMP = IMP;
 })(typeof self !== 'undefined' ? self : this);

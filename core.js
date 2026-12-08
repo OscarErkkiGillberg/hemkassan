@@ -251,7 +251,8 @@ function filterList(txs, query = '', category = '') { // FR-8
 
 /* ---------- export (FR-10) ---------- */
 
-const csvField = v => /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+// AC-10.1 (v1.8.3): a leading = + - @ tab or CR would make Excel run the field as a formula
+const csvField = s => { const v = /^[=+\-@\t\r]/.test(s) ? "'" + s : s; return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 function toCsv(txs, settings = defaultSettings()) {
   const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   return ['datum;typ;kategori;belopp;anteckning;vem', ...rows.map(t => [
