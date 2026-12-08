@@ -34,14 +34,22 @@ function loadLocal() {
 function saveLocal() {
   try {
     if (CLOUD) localStorage.setItem(V2, JSON.stringify({...D, settings: S, txs: TXM}));
-    else localStorage.setItem(V1, JSON.stringify({settings: S, txs: visibleTx()}));
+    else localStorage.setItem(V1, JSON.stringify({settings: S, txs: Object.values(TXM).filter(t => !t.deleted || isRecurringTx(t))})); // FR-17: keep deleted recurring markers
     storageOk = true;
   } catch (e) { storageOk = false; }
 }
 const visibleTx = () => Object.values(TXM).filter(t => !t.deleted);
 
 /* ---------- local changes (each one is saved, shown, then synced) ---------- */
-function changed() { saveLocal(); render(); scheduleSync(); }
+function changed() { if (!CLOUD) addDueRecurring(); saveLocal(); render(); scheduleSync(); }
+// v1.9 FR-17 (AC-17.2/17.3): add recurring entries that are due. Fixed ids + updatedAt = due date,
+// so both phones agree and a delete is never undone. Cloud mode calls this only after a successful pull.
+function addDueRecurring() {
+  const due = HK.dueRecurring(S, TXM, HK.ymd(new Date()));
+  for (const t of due) { TXM[t.id] = t; markPending(t.id); }
+  return due.length;
+}
+const isRecurringTx = t => /^r[a-z0-9]{1,12}-\d{4}(\d{2})?$/.test(t.id);
 function markPending(id) { if (CLOUD && !D.pending.includes(id)) D.pending.push(id); }
 function putTx(t) {
   const prev = TXM[t.id];
@@ -51,11 +59,12 @@ function putTx(t) {
 function removeTx(id) {
   const prev = TXM[id]; if (!prev) return;
   if (CLOUD) { TXM[id] = SYNC.stamp({...prev, deleted: true}, prev); markPending(id); }
+  else if (isRecurringTx(prev)) TXM[id] = SYNC.stamp({...prev, deleted: true}, prev); // AC-17.3: never re-created
   else delete TXM[id];
   changed();
 }
 function putSettings(next) {
-  S = next;
+  S = HK.fitSettings(next); // v1.9: stay under the database size limit
   D.settingsAt = new Date(Math.max(Date.now(), Date.parse(D.settingsAt) + 1 || 0)).toISOString();
   D.pendingSettings = CLOUD; changed();
 }
@@ -104,7 +113,7 @@ function render() {
   }
   setOwner(ownerChosen ? owner : D.me || 'p1');
   renderSavings();
-  renderCats(); renderList(mt); renderBudgets(mt); renderAccounts(); renderHousehold(); setStatus();
+  renderCats(); renderList(mt); renderBudgets(mt); renderAccounts(); renderRecurring(); renderHousehold(); setStatus();
 }
 
 function renderCats() {
@@ -126,7 +135,7 @@ function renderList(mt = monthTx()) { // AC-3.2, FR-8
     const d = new Date(t.date + 'T00:00'), inc = t.type === 'income', sav = t.type === 'saving';
     return `<li class="${t.id === editId ? 'ed' : ''}">
       <div class="d">${d.getDate()}<small>${esc(d.toLocaleDateString(L, {weekday: 'short'}))}</small></div>
-      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S, t.account))}</span></div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
+      <button class="m" type="button" data-edit="${esc(t.id)}" aria-label="Ändra ${esc(t.category)}"><div class="c">${esc(t.category)} <span class="w">· ${esc(HK.ownerName(HK.ownerOf(t), S, t.account))}</span>${isRecurringTx(t) ? ' <span class="rp" title="Återkommande">↻</span>' : ''}</div>${t.note ? `<div class="n">${esc(t.note)}</div>` : ''}</button>
       <div class="a ${inc ? 'in' : sav ? 'sv' : ''}">${inc ? '+' : sav ? '' : '−'}${esc(money(t.amount))}</div>
       <button class="x" type="button" data-del="${esc(t.id)}" aria-label="Ta bort ${esc(t.category)}">×</button></li>`;
   }).join('')
@@ -223,7 +232,7 @@ function setType(t) {
 }
 function resetForm(full) {
   editId = null; $('#amt').value = ''; $('#note').value = ''; $('#ferr').textContent = '';
-  $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true;
+  $('#ftitle').textContent = 'Ny post'; $('#cancel').hidden = true; $('#repf').hidden = false; $('#rep').value = '';
   if (full) $('#date').value = HK.ymd(new Date());
   if (type === 'expense' && owner === 'shared') { ownerChosen = false; setOwner(D.me); } // after editing an old shared expense
 }
@@ -247,8 +256,16 @@ $('#form').onsubmit = e => {
     if (!(err instanceof HK.ValidationError)) throw err;
     $('#ferr').textContent = err.message; $('#amt').focus(); return; // AC-1.1
   }
+  let rec = null;
+  const every = editId ? '' : $('#rep').value; // AC-17.1: only for new entries
+  if (every) {
+    try { rec = HK.addRecurring(S, t, every); }
+    catch (err) { if (!(err instanceof HK.ValidationError)) throw err; $('#ferr').textContent = err.message; return; }
+    t = {...t, id: HK.recurringId(rec.template, t.date)}; // this period is never created a second time
+  }
   if (t.date.slice(0, 7) !== month) month = t.date.slice(0, 7);
   resetForm(false); putTx(t); $('#amt').focus(); // AC-1.2, AC-2.1 same id
+  if (rec) putSettings(rec.settings); // after the entry, so generation sees it
 };
 $('#cancel').onclick = () => { resetForm(true); render(); };
 
@@ -258,7 +275,7 @@ $('#list').onclick = e => {
     const t = TXM[ed.dataset.edit]; if (!t || t.deleted) return;
     editId = t.id; setType(t.type); ownerChosen = true; setOwner(HK.ownerOf(t)); if (t.account) $('#acc').value = t.account; // AC-15.4
     $('#amt').value = HK.centsToInput(t.amount); $('#date').value = t.date; $('#cat').value = t.category; $('#note').value = t.note || '';
-    $('#ftitle').textContent = 'Ändra post'; $('#cancel').hidden = false; $('#ferr').textContent = '';
+    $('#ftitle').textContent = 'Ändra post'; $('#cancel').hidden = false; $('#ferr').textContent = ''; $('#repf').hidden = true;
     render(); $('#form').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#amt').focus({preventScroll: true});
   }
   if (del) { // AC-2.2
@@ -295,6 +312,49 @@ $('#budgets').onclick = e => {
   }
 };
 
+/* ---------- v1.9 FR-17 Återkommande card (AC-17.5) ---------- */
+let editRec = null;
+const dayMonth = d => new Date(d + 'T00:00').toLocaleDateString(L, {day: 'numeric', month: 'long'});
+function renderRecurring() {
+  const box = $('#recs'), list = S.recurring || [];
+  if (editRec && !list.some(r => r.id === editRec)) editRec = null; // removed on the other phone
+  if (editRec && box.querySelector('#rsave')) return; // keep what the user is typing when a sync arrives
+  if (!list.length) { box.innerHTML = '<p class="small" style="margin:0">Inga ännu. Välj <b>Upprepa</b> när du sparar en post, t.ex. hyra, lön eller ett abonnemang.</p>'; return; }
+  box.innerHTML = list.map(r => {
+    const day = HK.tplDay(r), who = HK.ownerName(r.owner, S, r.account);
+    const when = r.every === 'year' ? `varje år ${day} ${new Date(r.start + 'T00:00').toLocaleDateString(L, {month: 'long'})}` : `den ${day}${[1, 2].includes(day % 10) && ![11, 12].includes(day) ? ':a' : ':e'} varje månad`;
+    if (r.id === editRec) return `<div class="rec ed"><div class="rh">${esc(r.category)} · ${esc(who)} · ${esc(when)}</div>
+      <div class="row2"><div><label for="ramt">Belopp</label><input id="ramt" inputmode="decimal" autocomplete="off" value="${esc(HK.centsToInput(r.amount))}"></div>
+      <div><label for="rday">Dag i månaden</label><input id="rday" inputmode="numeric" maxlength="2" value="${day}"></div></div>
+      <div class="f"><label for="rnote">Anteckning (valfritt)</label><input id="rnote" maxlength="${HK.REC_NOTE_MAX}" value="${esc(r.note)}"></div>
+      <p class="small" style="margin:0 0 8px">Ändringen gäller kommande poster. Poster som redan finns ändras inte.</p>
+      <div class="err" id="rerr" role="alert"></div>
+      <div class="acts"><button class="pri" type="button" id="rsave">Spara</button><button type="button" id="rcancel">Avbryt</button><button type="button" id="rstop">Sluta upprepa</button></div></div>`;
+    const bad = HK.recurringProblem(r, S), next = HK.nextDue(r);
+    const cls = r.type === 'income' ? 'in' : r.type === 'saving' ? 'sv' : '', sign = r.type === 'income' ? '+' : r.type === 'saving' ? '' : '−';
+    return `<div class="rec"><div class="rt">${esc(r.category)}${r.note ? ' · ' + esc(r.note) : ''}
+        <small>${esc(when)} · ${esc(who)}${next && !bad ? ' · nästa ' + esc(dayMonth(next)) : ''}</small>${bad ? `<small class="warn">⚠ Läggs inte till: ${esc(bad)}</small>` : ''}</div>
+      <div class="ra ${cls}">${sign}${esc(money(r.amount))}</div>
+      <button type="button" class="link" data-redit="${esc(r.id)}" aria-label="Ändra ${esc(r.category)}">Ändra</button></div>`;
+  }).join('');
+}
+$('#recs').onclick = e => {
+  const ed = e.target.closest('[data-redit]');
+  if (ed) { editRec = ed.dataset.redit; $('#recs').innerHTML = ''; renderRecurring(); $('#ramt').focus(); return; }
+  if (e.target.id === 'rcancel') { editRec = null; $('#recs').innerHTML = ''; renderRecurring(); return; }
+  if (e.target.id === 'rstop') {
+    const r = (S.recurring || []).find(x => x.id === editRec); if (!r) return;
+    if (!confirm(`Sluta upprepa ${r.category}? Poster som redan finns ligger kvar.`)) return;
+    editRec = null; putSettings(HK.removeRecurring(S, r.id)); return;
+  }
+  if (e.target.id === 'rsave') {
+    let next;
+    try { next = HK.updateRecurring(S, editRec, {amount: $('#ramt').value, day: $('#rday').value.trim(), note: $('#rnote').value}); }
+    catch (err) { if (!(err instanceof HK.ValidationError)) throw err; $('#rerr').textContent = err.message; return; }
+    editRec = null; $('#recs').innerHTML = ''; putSettings(next);
+  }
+};
+
 /* ---------- FR-7 categories, settings ---------- */
 $('#ncadd').onclick = () => {
   let next;
@@ -324,7 +384,9 @@ $('#impfile').onchange = async () => {
   try {
     const rows = await IMP.readBankFile(f.name, await f.arrayBuffer(), HK.parseAmount);
     const sug = rows.map(r => IMP.suggest(r, S));
-    imp = {rows, choice: [...sug], orig: sug, on: rows.map(r => !TXM[r.id] && !IMP.isOwnTransfer(r))}; // AC-16.5, AC-16.9
+    const recTx = visibleTx().filter(isRecurringTx);
+    const rec = rows.map(r => !TXM[r.id] && IMP.matchesRecurring(r, recTx)); // AC-16.10
+    imp = {rows, rec, choice: [...sug], orig: sug, on: rows.map((r, i) => !TXM[r.id] && !IMP.isOwnTransfer(r) && !rec[i])}; // AC-16.5, AC-16.9
     $('#impok').textContent = '';
     renderImport();
   } catch (err) {
@@ -347,7 +409,7 @@ function renderImport() {
     <div id="improws">${imp.rows.map((r, i) => {
       const d = !!TXM[r.id];
       return `<div class="ir${d ? ' done' : ''}"><input type="checkbox" data-i="${i}" aria-label="Importera ${esc(r.text)}"${imp.on[i] && !d ? ' checked' : ''}${d ? ' disabled' : ''}>
-        <div class="it">${esc(r.text || '(ingen text)')}<small>${esc(r.date)}${d ? ' · redan importerad' : ''}</small></div>
+        <div class="it">${esc(r.text || '(ingen text)')}<small>${esc(r.date)}${d ? ' · redan importerad' : imp.rec[i] ? ' · finns redan (återkommande)' : ''}</small></div>
         <div class="ia ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(money(r.amount))}</div>
         ${d ? '' : `<select data-i="${i}" aria-label="Kategori för ${esc(r.text)}">${impOptions(r, imp.choice[i])}</select>`}</div>`;
     }).join('')}</div>
@@ -581,6 +643,7 @@ async function sync() {
       if (rows.length < 1000 || rows[rows.length - 1].server_updated_at === from) break;
       from = rows[rows.length - 1].server_updated_at;
     }
+    if (addDueRecurring()) syncAgain = true; // FR-17: only now, when deletes from the other phone are known
     if (!D.pending.length) { // AC-11.3 (v1.4.1): everything is confirmed in the cloud -> drop old device copies
       retireOldData();
       try { localStorage.removeItem(V1_BACKUP); } catch (e) {}
@@ -604,8 +667,9 @@ function subscribe() { // AC-12.1: live updates from the other device
 }
 addEventListener('online', () => scheduleSync(0));
 addEventListener('offline', () => { syncState = 'offline'; setStatus(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(0); });
-setInterval(() => scheduleSync(0), 60000);
+const localRecurring = () => { if (!CLOUD && addDueRecurring()) { saveLocal(); render(); } }; // FR-17 device-only
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleSync(0); localRecurring(); } });
+setInterval(() => { scheduleSync(0); localRecurring(); }, 60000);
 
 /* =====================================================================
    Start
@@ -613,7 +677,7 @@ setInterval(() => scheduleSync(0), 60000);
 async function start() {
   loadLocal();
   $('#date').value = HK.ymd(new Date());
-  if (!CLOUD) { show('appview'); render(); return; }
+  if (!CLOUD) { show('appview'); if (addDueRecurring()) saveLocal(); render(); return; }
   sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
     auth: {persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'hemkassan.auth'}});
   sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') { show('pwview'); $('#newpw').focus(); } });

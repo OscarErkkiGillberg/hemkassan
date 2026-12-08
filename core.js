@@ -62,7 +62,7 @@ function shiftMonth(month, n) {
 /* ---------- settings ---------- */
 
 function defaultSettings() {
-  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE}, rules: {},
+  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE}, rules: {}, recurring: [],
     categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
@@ -79,6 +79,8 @@ function settingsFrom(d) {
   if (d.rules && typeof d.rules === 'object') // v1.7 FR-16: learned import categories
     for (const [k, v] of Object.entries(d.rules).slice(-150))
       if (/^[ie]:/.test(k) && k.length <= 42 && typeof v === 'string' && v.length <= 32) s.rules[k] = v;
+  if (Array.isArray(d.recurring)) // v1.9 FR-17: recurring templates, at most REC_MAX
+    s.recurring = d.recurring.map(cleanTemplate).filter(Boolean).slice(0, REC_MAX);
   if (d.people && typeof d.people === 'object') // v1.5: display names
     for (const k of ['p1', 'p2']) { const n = String(d.people[k] ?? '').trim(); if (n && n.length <= 20) s.people[k] = n; }
   return s;
@@ -193,7 +195,105 @@ function editAccounts(settings, txs, rows, nowMonth) {
       throw new ValidationError(`Kontot ${old} har poster och kan inte tas bort. Byt namn på det eller ändra posterna först.`);
   const moved = [...live.filter(t => renames[t.category]).map(t => ({...t, category: renames[t.category]})), // AC-14.2
                  ...paid.filter(t => renames[t.account]).map(t => ({...t, account: renames[t.account]}))];
-  return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start}, moved};
+  const used = (settings.recurring || []).filter(r => r.type === 'saving' || r.owner === 'savings'); // v1.9 AC-14.3
+  for (const old of settings.categories.saving)
+    if (!keptOrig.has(old) && used.some(r => (r.type === 'saving' ? r.category : r.account) === old))
+      throw new ValidationError(`Kontot ${old} används av en återkommande post. Sluta upprepa den eller byt namn på kontot.`);
+  const recurring = (settings.recurring || []).map(r => // v1.9 AC-14.2
+    r.type === 'saving' && renames[r.category] ? {...r, category: renames[r.category]}
+      : r.owner === 'savings' && renames[r.account] ? {...r, account: renames[r.account]} : r);
+  return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start, recurring}, moved};
+}
+
+/* ---------- recurring transactions (v1.9 FR-17) ---------- */
+
+const REC_MAX = 25, REC_NOTE_MAX = 60, REC_EVERY = ['month', 'year'];
+const daysIn = (y, m) => new Date(y, m, 0).getDate(); // m = 1..12
+// AC-17.3: fixed id per occurrence, so both phones create the same entry (never twice)
+const recurringId = (tpl, date) => `r${tpl.id}-${tpl.every === 'year' ? date.slice(0, 4) : date.slice(0, 4) + date.slice(5, 7)}`;
+// AC-17.2: occurrences from start, day 29-31 -> last day of shorter months. Calls fn(date) until it returns false.
+function eachOccurrence(tpl, fn) {
+  const [sy, sm, sd0] = tpl.start.split('-').map(Number), sd = tpl.day || sd0; // day: set by "Ändra" (AC-17.5)
+  for (let i = 0; i < 1200; i++) {
+    const y = tpl.every === 'year' ? sy + i : sy + Math.floor((sm - 1 + i) / 12);
+    const m = tpl.every === 'year' ? sm : (sm - 1 + i) % 12 + 1;
+    if (fn(`${y}-${pad(m)}-${pad(Math.min(sd, daysIn(y, m)))}`) === false) return;
+  }
+}
+function nextDue(tpl, today = ymd(new Date())) { // first occurrence after today
+  let next = null;
+  eachOccurrence(tpl, d => { if (d > today) { next = d; return false; } });
+  return next;
+}
+const tplData = (tpl, date) => ({id: recurringId(tpl, date), type: tpl.type, amount: tpl.amount, date, category: tpl.category,
+  note: tpl.note, owner: tpl.owner, account: tpl.account, createdAt: date + 'T00:00:00.000Z'});
+// AC-17.5: '' if the template can still be saved, otherwise the Swedish reason
+function recurringProblem(tpl, settings) {
+  try { validateTransaction(tplData(tpl, tpl.start), settings); return ''; }
+  catch (e) { if (e instanceof ValidationError) return e.message; throw e; }
+}
+// AC-17.2/17.3: the entries that are due up to today and do not exist yet (also not as deleted markers).
+// updatedAt = the due date, so any real edit or delete (later) wins over a re-creation.
+function dueRecurring(settings, txm, today = ymd(new Date())) {
+  const out = [];
+  for (const tpl of settings.recurring || []) {
+    if (recurringProblem(tpl, settings)) continue;
+    eachOccurrence(tpl, date => {
+      if (date > today) return false;
+      const t = tplData(tpl, date);
+      if (!txm[t.id]) out.push({...validateTransaction(t, settings), updatedAt: t.createdAt, deleted: false});
+    });
+  }
+  return out;
+}
+function cleanTemplate(r) { // settingsFrom: keep only well-formed templates
+  if (!r || typeof r !== 'object' || !/^[a-z0-9]{1,12}$/.test(r.id) || !TYPES.includes(r.type) || !REC_EVERY.includes(r.every)) return null;
+  if (!Number.isSafeInteger(r.amount) || r.amount <= 0 || !validDate(r.start) || !OWNERS.includes(r.owner)) return null;
+  if (typeof r.category !== 'string' || !r.category || r.category.length > CATEGORY_MAX) return null;
+  const note = typeof r.note === 'string' ? r.note.slice(0, REC_NOTE_MAX) : '';
+  const account = r.owner === 'savings' && typeof r.account === 'string' ? r.account.slice(0, CATEGORY_MAX) : null;
+  const out = {id: r.id, type: r.type, amount: r.amount, category: r.category, note, owner: r.owner, account, every: r.every, start: r.start};
+  if (Number.isInteger(r.day) && r.day >= 1 && r.day <= 31) out.day = r.day;
+  return out;
+}
+const tplDay = tpl => tpl.day || Number(tpl.start.slice(8)); // for display
+// AC-17.1: tx = a validated transaction (from the form). Returns {settings, template}.
+function addRecurring(settings, tx, every) {
+  if (!REC_EVERY.includes(every)) throw new ValidationError('Välj varje månad eller varje år.');
+  const list = settings.recurring || [];
+  if (list.length >= REC_MAX) throw new ValidationError(`Du kan ha högst ${REC_MAX} återkommande poster.`);
+  if (tx.note.length > REC_NOTE_MAX) throw new ValidationError(`En återkommande post får ha högst ${REC_NOTE_MAX} tecken i anteckningen.`);
+  let id; do id = Math.random().toString(36).slice(2, 10); while (!/^[a-z0-9]{1,12}$/.test(id) || list.some(r => r.id === id));
+  const template = cleanTemplate({...tx, id, every, start: tx.date});
+  return {settings: {...settings, recurring: [...list, template]}, template};
+}
+// AC-17.5 "Ändra": amount, day of month, note. Affects only entries not created yet.
+function updateRecurring(settings, id, {amount, day, note}) {
+  const list = settings.recurring || [], tpl = list.find(r => r.id === id);
+  if (!tpl) throw new ValidationError('Den återkommande posten finns inte längre.');
+  const cents = parseAmount(amount);
+  if (cents === null) throw new ValidationError('Ange ett belopp större än 0, t.ex. 12,50');
+  const d = Number(day);
+  if (!Number.isInteger(d) || d < 1 || d > 31) throw new ValidationError('Dagen måste vara 1–31.');
+  const n = String(note ?? '').trim();
+  if (n.length > REC_NOTE_MAX) throw new ValidationError(`Anteckningen får vara högst ${REC_NOTE_MAX} tecken.`);
+  // ids hold only the month/year, so a new day never creates a second entry for a month that already has one
+  const next = {...tpl, amount: cents, note: n, day: d === Number(tpl.start.slice(8)) ? undefined : d};
+  return {...settings, recurring: list.map(r => r.id === id ? cleanTemplate(next) : r)};
+}
+const removeRecurring = (settings, id) => ({...settings, recurring: (settings.recurring || []).filter(r => r.id !== id)});
+
+// v1.9: settings are stored as one value with a database size limit (20 000 bytes). If they would grow
+// past SETTINGS_MAX bytes of JSON, drop the oldest learned import rules (only suggestions) until they fit.
+const SETTINGS_MAX = 16000;
+const jsonBytes = v => new TextEncoder().encode(JSON.stringify(v)).length;
+function fitSettings(settings) {
+  if (jsonBytes(settings) <= SETTINGS_MAX) return settings;
+  const keys = Object.keys(settings.rules || {});
+  let lo = 0, hi = keys.length; // smallest number of oldest rules to drop
+  const without = n => ({...settings, rules: Object.fromEntries(keys.slice(n).map(k => [k, settings.rules[k]]))});
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (jsonBytes(without(mid)) <= SETTINGS_MAX) hi = mid; else lo = mid + 1; }
+  return without(lo);
 }
 
 
@@ -263,6 +363,7 @@ function toCsv(txs, settings = defaultSettings()) {
 
 const HK = {DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
-  inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv};
+  inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv,
+  SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};
 if (typeof module !== 'undefined' && module.exports) module.exports = HK; else root.HK = HK;
 })(typeof self !== 'undefined' ? self : this);

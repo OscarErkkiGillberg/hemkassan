@@ -266,6 +266,15 @@ function addCats(settings, names) { // inserted before "Övrigt" so it stays las
   return {...settings, categories: {...settings.categories, expense: list}};
 }
 
+// v1.9 AC-16.10: the bank row is already in the ledger as a recurring entry (same amount, same
+// direction, at most 5 days apart). recTxs = the household's live entries created by FR-17.
+const dayNo = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
+function matchesRecurring(row, recTxs) {
+  return recTxs.some(t => t.amount === row.amount && !t.deleted
+    && (row.type === 'income' ? t.type === 'income' : t.type === 'expense' || t.type === 'saving')
+    && Math.abs(dayNo(t.date) - dayNo(row.date)) <= 5);
+}
+
 // choice: a category name, or 's:' + savings account (expense rows only)
 function suggest(row, settings) {
   const learned = (settings.rules || {})[(row.type === 'income' ? 'i:' : 'e:') + row.key];
@@ -294,6 +303,6 @@ function toTransaction(row, choice, owner) { // -> data for HK.validateTransacti
     category: saving ? choice.slice(2) : choice, note: row.text, owner};
 }
 
-const IMP = {ImportError, MAX_ROWS, MAX_FILE, MAX_UNZIPPED, RULES_MAX, NEW_CATS, shopChoices, isOwnTransfer, missingCats, addCats, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
+const IMP = {ImportError, MAX_ROWS, MAX_FILE, MAX_UNZIPPED, RULES_MAX, matchesRecurring, NEW_CATS, shopChoices, isOwnTransfer, missingCats, addCats, decodeText, parseCsv, parseXlsx, readBankFile, rowsFromTable, parseDate, ruleKey, suggest, learn, toTransaction};
 if (typeof module !== 'undefined' && module.exports) module.exports = IMP; else root.IMP = IMP;
 })(typeof self !== 'undefined' ? self : this);

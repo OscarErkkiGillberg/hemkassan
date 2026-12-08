@@ -128,6 +128,11 @@ html{-webkit-text-size-adjust:100%}
 .gatebox h1{font-size:34px;margin-bottom:4px}.gatebox h2{font-size:18px;margin:0 0 8px}
 .gatebox .card{background:var(--card);margin:16px 0 0}
 .gatebox form .f,.gatebox .f{margin-bottom:12px}
+.rec{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.rec .rt{overflow-wrap:anywhere;font-size:15px}.rec .rt small{display:block;color:var(--mute);font-size:13px}.rec .rt small.warn{color:var(--over)}
+.rec .ra{font-weight:600;white-space:nowrap;font-size:15px;font-variant-numeric:tabular-nums}.rec .ra.in{color:var(--inc)}.rec .ra.sv{color:var(--ok)}
+.rec.ed{display:block;padding:12px 0}.rec.ed .rh{font-weight:600;margin-bottom:8px;overflow-wrap:anywhere}
+.tx .rp{color:var(--mute);font-size:13px}
 button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--ok);text-decoration:underline}
 .ok{color:var(--inc);font-size:14px;min-height:1.4em}
 .code{font:600 24px/1.2 ui-monospace,monospace;letter-spacing:.06em;user-select:all}
@@ -232,9 +237,15 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       </div>
       <div class="f"><label for="cat">Kategori</label><select id="cat"></select></div>
       <div class="f"><label for="note">Anteckning (valfritt)</label><input id="note" maxlength="120" placeholder="t.ex. Veckohandling"></div>
+      <div class="f" id="repf"><label for="rep">Upprepa</label><select id="rep"><option value="">Nej</option><option value="month">Varje månad</option><option value="year">Varje år</option></select></div><!-- v1.9 FR-17 -->
       <div class="err" id="ferr" role="alert"></div>
       <div class="acts"><button class="pri" id="save" type="submit">Spara</button><button type="button" id="cancel" hidden>Avbryt</button></div>
     </form>
+
+    <section class="card" id="reccard"><!-- v1.9 FR-17 -->
+      <h2>Återkommande</h2>
+      <div id="recs"></div>
+    </section>
 
     <section class="card">
       <div class="head"><h2>Budget</h2><button id="bedit" type="button">Ändra budget</button></div>
@@ -308,11 +319,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.8.3"></script>
-<script src="config.js?v=1.8.3"></script>
-<script src="core.js?v=1.8.3"></script>
-<script src="sync.js?v=1.8.3"></script>
-<script src="import.js?v=1.8.3"></script>
-<script src="app.js?v=1.8.3"></script>
+<script src="vendor/supabase.js?v=1.9.0"></script>
+<script src="config.js?v=1.9.0"></script>
+<script src="core.js?v=1.9.0"></script>
+<script src="sync.js?v=1.9.0"></script>
+<script src="import.js?v=1.9.0"></script>
+<script src="app.js?v=1.9.0"></script>
 </body>
 </html>

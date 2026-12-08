@@ -70,7 +70,7 @@ function migrateLocal(old, HK, now = Date.now()) {
   if (!old || typeof old !== 'object') return {txs: [], settings: null};
   const settings = old.settings ? HK.settingsFrom(old.settings) : null;
   const txs = (Array.isArray(old.txs) ? old.txs : [])
-    .filter(t => t && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) && HK.validDate(t.date)
+    .filter(t => t && !t.deleted && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) && HK.validDate(t.date)
       && HK.TYPES.includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
       && typeof t.category === 'string' && t.category.length >= 1 && t.category.length <= 30)
     .map(t => ({id: t.id, date: t.date, type: t.type, amount: t.amount, category: t.category,
