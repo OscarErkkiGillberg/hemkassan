@@ -147,7 +147,7 @@ function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
   if (editBud) {
     if (box.querySelector('#bsave')) return; // don't wipe what the user is typing when a sync arrives
     box.innerHTML = S.categories.expense.map((c, i) =>
-      `<div class="be"><label for="b${i}">${esc(c)}</label><input id="b${i}" data-cat="${esc(c)}" inputmode="decimal" placeholder="Ingen budget" value="${S.budgets[c] ? HK.centsToInput(S.budgets[c]) : ''}"></div>`).join('')
+      `<div class="be"><label for="b${i}">${esc(c)}</label><input id="b${i}" data-cat="${esc(c)}" inputmode="decimal" placeholder="Ingen budget" value="${HK.own(S.budgets, c) ? HK.centsToInput(HK.own(S.budgets, c)) : ''}"></div>`).join('')
       + `<div class="err" id="berr" role="alert"></div><div class="acts"><button class="pri" id="bsave" type="button">Spara budget</button><button id="bcancel" type="button">Avbryt</button></div>`;
     return;
   }
@@ -172,21 +172,33 @@ function renderAccounts() {
   if (editAcc) {
     if (box.querySelector('#asave')) return; // keep what the user is typing when a sync arrives
     box.innerHTML = `<div class="ahead"><span>Namn</span><span>Startsaldo</span><span></span></div>
-      <div id="arows">${S.categories.saving.map(n => accRow(n, S.savingsStart[n] ? HK.centsToInput(S.savingsStart[n].amount) : '')).join('')}</div>
+      <div id="arows">${S.categories.saving.map(n => accRow(n, HK.own(S.savingsStart, n) ? HK.centsToInput(HK.own(S.savingsStart, n).amount) : '', false, HK.own(S.goals, n))).join('')}</div>
       <button type="button" id="aadd" style="margin:4px 0 10px">+ Lägg till konto</button>
-      <p class="small" style="margin:0 0 8px">Startsaldo = det som redan finns på kontot. Det räknas från den här månaden.</p>
+      <p class="small" style="margin:0 0 8px">Startsaldo = det som redan finns på kontot. Det räknas från den här månaden. Mål och datum är valfria.</p>
       <div class="err" id="aerr" role="alert"></div>
       <div class="acts"><button class="pri" id="asave" type="button">Spara</button><button id="acancel" type="button">Avbryt</button></div>`;
     return;
   }
-  const o = HK.savingsOverview(visibleTx(), S, month);
-  box.innerHTML = o.accounts.map(a => `<div class="arow"><span>${esc(a.name)}</span><span>${esc(money(a.total))}</span></div>`).join('');
+  const o = HK.savingsOverview(visibleTx(), S, month), now = HK.currentMonth();
+  const today = HK.savingsOverview(visibleTx(), S, now).accounts; // v1.12 AC-20.2: goals use the total today
+  box.innerHTML = o.accounts.map(a => `<div class="arow"><span>${esc(a.name)}</span><span>${esc(money(a.total))}</span></div>${
+    HK.own(S.goals, a.name) ? goalHtml(a.name, HK.own(S.goals, a.name), (today.find(t => t.name === a.name) || {total: 0}).total, now) : ''}`).join('');
 }
-function accRow(name, start, isNew = false) {
+const monYear = m => new Date(m + '-01T00:00').toLocaleDateString(L, {month: 'long', year: 'numeric'});
+function goalHtml(name, goal, total, now) { // v1.12 FR-20
+  const g = HK.goalStatus(goal, total, now);
+  const tail = g.reached ? ' · Mål nått ✓' : g.late ? ` · Datumet har passerat · ${kr(g.left)} kvar`
+    : g.perMonth ? ` · ${kr(g.perMonth)}/mån till ${monYear(goal.month)}` : ` · ${kr(g.left)} kvar`;
+  return `<div class="goal"><div class="bar" role="img" aria-label="${esc(name)}: ${g.pct} procent av målet"><i class="${g.reached ? 'done' : ''}" style="width:${(g.fill * 100).toFixed(1)}%"></i></div>
+    <div class="small">${g.pct} % av ${esc(kr(goal.amount))}${esc(tail)}</div></div>`;
+}
+function accRow(name, start, isNew = false, goal = null) {
   return `<div class="aed" data-orig="${isNew ? '' : esc(name)}">
     <input aria-label="Kontonamn" maxlength="30" value="${esc(name)}" placeholder="Nytt konto">
     <input aria-label="Startsaldo" inputmode="decimal" placeholder="0,00" value="${esc(start)}">
-    <button type="button" class="x" aria-label="Ta bort konto">×</button></div>`;
+    <button type="button" class="x" aria-label="Ta bort konto">×</button>
+    <div class="agoal"><label>Mål (valfritt)<input data-g="amt" inputmode="decimal" placeholder="Inget mål" value="${goal ? esc(HK.centsToInput(goal.amount)) : ''}"></label>
+      <label>Klart senast<input data-g="month" type="month" value="${goal && goal.month ? esc(goal.month) : ''}"></label></div></div>`;
 }
 $('#aedit').onclick = () => { editAcc = true; renderAccounts(); };
 $('#accounts').onclick = e => {
@@ -198,7 +210,8 @@ $('#accounts').onclick = e => {
   if (e.target.id === 'asave') {
     const rows = [...document.querySelectorAll('#arows .aed')].map(r => {
       const [n, st] = r.querySelectorAll('input');
-      return {orig: r.dataset.orig || null, name: n.value, start: st.value, remove: r.classList.contains('rm')};
+      return {orig: r.dataset.orig || null, name: n.value, start: st.value, remove: r.classList.contains('rm'),
+        goal: r.querySelector('[data-g=amt]').value, goalMonth: r.querySelector('[data-g=month]').value};
     });
     let res;
     try { res = HK.editAccounts(S, Object.values(TXM), rows, HK.currentMonth()); }
@@ -372,10 +385,10 @@ $('#budgets').onclick = e => {
   if (e.target.id === 'bcancel') { editBud = false; renderBudgets(); }
   if (e.target.id === 'bsave') {
     const raw = {};
-    document.querySelectorAll('#budgets input').forEach(i => { raw[i.dataset.cat] = i.value; });
+    document.querySelectorAll('#budgets input').forEach(i => { HK.put(raw, i.dataset.cat, i.value); });
     let budgets;
     try { budgets = HK.parseBudgets(raw, S); } catch (err) { $('#berr').textContent = err.message; return; } // AC-6.3
-    for (const [c, v] of Object.entries(S.budgets || {})) if (!(c in raw) && !(c in budgets)) budgets[c] = v; // added/renamed on the other phone while open
+    for (const [c, v] of Object.entries(S.budgets || {})) if (!Object.hasOwn(raw, c) && !Object.hasOwn(budgets, c)) HK.put(budgets, c, v); // added/renamed on the other phone while open
     editBud = false; putSettings({...S, budgets});
   }
 };

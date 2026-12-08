@@ -120,6 +120,9 @@ html{-webkit-text-size-adjust:100%}
 .arow span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
 .aed{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;align-items:center;margin-bottom:6px}
 .aed.rm input{text-decoration:line-through;opacity:.5}
+.aed .agoal{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 50px 6px 0;font-size:12px;color:var(--mute)}.aed .agoal label{display:block;margin:0}.aed .agoal input{width:100%;margin-top:2px}
+.aed+.aed{border-top:1px solid var(--line);padding-top:6px}
+.goal{margin:-2px 0 10px}.goal .small{margin-top:3px}.bar i.done{background:var(--inc)}
 .aed .x{border:0;background:transparent;color:var(--mute);font-size:20px}
 .ahead{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;font-size:12px;color:var(--mute)}
 .savings + .figs{margin-top:14px}
@@ -341,11 +344,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.11.0"></script>
-<script src="config.js?v=1.11.0"></script>
-<script src="core.js?v=1.11.0"></script>
-<script src="sync.js?v=1.11.0"></script>
-<script src="import.js?v=1.11.0"></script>
-<script src="app.js?v=1.11.0"></script>
+<script src="vendor/supabase.js?v=1.12.0"></script>
+<script src="config.js?v=1.12.0"></script>
+<script src="core.js?v=1.12.0"></script>
+<script src="sync.js?v=1.12.0"></script>
+<script src="import.js?v=1.12.0"></script>
+<script src="app.js?v=1.12.0"></script>
 </body>
 </html>

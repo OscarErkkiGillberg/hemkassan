@@ -14,6 +14,11 @@ const TYPE_SV = {income: 'inkomst', expense: 'utgift', saving: 'sparande'};
 const OWNERS = ['p1', 'p2', 'shared', 'savings']; // v1.5 FR-15; savings = expense paid from a savings account (v1.6)
 const DEFAULT_PEOPLE = {p1: 'Oscar', p2: 'Bella'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
+const GOAL_MAX = 1e11; // v1.12: a billion kronor, in öre
+// v1.12: maps keyed by user-chosen names (budgets, savingsStart, goals). Read only own keys and write with
+// defineProperty, so names like "constructor" or "__proto__" are ordinary keys.
+const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+const put = (o, k, v) => { Object.defineProperty(o, k, {value: v, enumerable: true, writable: true, configurable: true}); return o; };
 
 class ValidationError extends Error {} // message is Swedish, user-facing (NFR-5)
 
@@ -62,7 +67,7 @@ function shiftMonth(month, n) {
 /* ---------- settings ---------- */
 
 function defaultSettings() {
-  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, people: {...DEFAULT_PEOPLE}, rules: {}, recurring: [],
+  return {currency: DEFAULT_CURRENCY, budgets: {}, savingsStart: {}, goals: {}, people: {...DEFAULT_PEOPLE}, rules: {}, recurring: [],
     categories: Object.fromEntries(TYPES.map(t => [t, [...DEFAULT_CATEGORIES[t]]]))};
 }
 function settingsFrom(d) {
@@ -70,12 +75,16 @@ function settingsFrom(d) {
   if (!d || typeof d !== 'object') return s;
   // v1.3.2: currency is always kr; any stored value is ignored.
   if (d.budgets && typeof d.budgets === 'object')
-    for (const [k, v] of Object.entries(d.budgets)) if (Number.isSafeInteger(v) && v > 0) s.budgets[k] = v;
+    for (const [k, v] of Object.entries(d.budgets)) if (Number.isSafeInteger(v) && v > 0) put(s.budgets, k, v);
   if (d.categories && typeof d.categories === 'object')
     for (const t of TYPES) if (Array.isArray(d.categories[t]) && d.categories[t].length) s.categories[t] = d.categories[t].map(String);
   if (d.savingsStart && typeof d.savingsStart === 'object') // v1.4: start balance per savings account
     for (const [k, v] of Object.entries(d.savingsStart))
-      if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && validMonth(v.month)) s.savingsStart[k] = {amount: v.amount, month: v.month};
+      if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && validMonth(v.month)) put(s.savingsStart, k, {amount: v.amount, month: v.month});
+  if (d.goals && typeof d.goals === 'object') // v1.12 FR-20: savings goal per account
+    for (const [k, v] of Object.entries(d.goals))
+      if (v && Number.isSafeInteger(v.amount) && v.amount > 0 && v.amount <= GOAL_MAX && k.length <= CATEGORY_MAX)
+        put(s.goals, k, {amount: v.amount, month: validMonth(v.month) ? v.month : null});
   if (d.rules && typeof d.rules === 'object') // v1.7 FR-16: learned import categories
     for (const [k, v] of Object.entries(d.rules).slice(-150))
       if (/^[ie]:/.test(k) && k.length <= 42 && typeof v === 'string' && v.length <= 32) s.rules[k] = v;
@@ -179,12 +188,12 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
   const out = {};
   for (const [cat, v] of Object.entries(raw || {})) {
     if (!settings.categories.expense.includes(cat)) continue;
-    if (Number.isSafeInteger(v)) { if (v > 0) out[cat] = v; continue; }
+    if (Number.isSafeInteger(v)) { if (v > 0) put(out, cat, v); continue; }
     const s = String(v ?? '').trim();
     if (['', '0', '0,00', '0.00'].includes(s)) continue;
     const c = parseAmount(s);
     if (c === null) throw new ValidationError('Budget måste vara ett positivt belopp (eller tomt).');
-    out[cat] = c;
+    put(out, cat, c);
   }
   return out;
 }
@@ -201,7 +210,7 @@ function savingsOverview(txs, settings, month) {
     if (n && !names.includes(n)) names.push(n);
   }
   const accounts = names.map(name => {
-    const st = settings.savingsStart[name];
+    const st = own(settings.savingsStart, name);
     let total = st && st.month <= month ? st.amount : 0, inMonthAmt = 0;
     for (const t of txs) {
       const v = t.type === 'saving' && t.category === name ? t.amount : fromSav(t) && t.account === name ? -t.amount : 0;
@@ -218,7 +227,7 @@ function savingsOverview(txs, settings, month) {
 // FR-14: apply the "Ändra sparkonton" form. rows = [{orig, name, start, remove}], orig = null for a new row.
 // Returns the new settings and the savings transactions that must move to a renamed account.
 function editAccounts(settings, txs, rows, nowMonth) {
-  const kept = [], seen = new Set(), renames = {}, start = {};
+  const kept = [], seen = new Set(), renames = Object.create(null), start = {}, goals = {};
   for (const r of rows) {
     const name = String(r.name || '').trim();
     if (r.remove) continue;
@@ -232,9 +241,19 @@ function editAccounts(settings, txs, rows, nowMonth) {
     if (!['', '0', '0,00', '0.00'].includes(raw)) {
       const amount = parseAmount(raw);
       if (amount === null) throw new ValidationError(`Startsaldot för ${name} måste vara ett positivt belopp (eller tomt).`);
-      const prev = r.orig ? settings.savingsStart[r.orig] : null;
-      start[name] = {amount, month: prev && prev.amount === amount ? prev.month : nowMonth}; // AC-14.4
+      const prev = r.orig ? own(settings.savingsStart, r.orig) : null;
+      put(start, name, {amount, month: prev && prev.amount === amount ? prev.month : nowMonth}); // AC-14.4
     }
+    if ('goal' in r) { // v1.12 AC-20.1: empty or 0 = no goal
+      const g = String(r.goal ?? '').trim();
+      if (!['', '0', '0,00', '0.00'].includes(g)) {
+        const amount = parseAmount(g);
+        if (amount === null || amount > GOAL_MAX) throw new ValidationError(`Målet för ${name} måste vara ett positivt belopp (eller tomt).`);
+        const gm = String(r.goalMonth ?? '').trim();
+        if (gm && !validMonth(gm)) throw new ValidationError(`Välj en månad för ${name} (eller lämna tomt).`);
+        put(goals, name, {amount, month: gm || null});
+      }
+    } else if (r.orig && own(settings.goals, r.orig)) put(goals, name, own(settings.goals, r.orig)); // rename keeps the goal
   }
   if (!kept.length) throw new ValidationError('Det måste finnas minst ett sparkonto.');
   const live = txs.filter(t => !t.deleted && t.type === 'saving');
@@ -252,7 +271,19 @@ function editAccounts(settings, txs, rows, nowMonth) {
   const recurring = (settings.recurring || []).map(r => // v1.9 AC-14.2
     r.type === 'saving' && renames[r.category] ? {...r, category: renames[r.category]}
       : r.owner === 'savings' && renames[r.account] ? {...r, account: renames[r.account]} : r);
-  return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start, recurring}, moved};
+  return {settings: {...settings, categories: {...settings.categories, saving: kept}, savingsStart: start, goals, recurring}, moved};
+}
+
+// v1.12 FR-20: progress towards a savings goal. total = the account's total today; nowMonth = the current month.
+const monthsBetween = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+function goalStatus(goal, total, nowMonth) {
+  const reached = total >= goal.amount, left = Math.max(0, goal.amount - total);
+  const pct = reached ? 100 : Math.max(0, Math.floor(total * 100 / goal.amount)); // AC-20.2: 100 % only when reached
+  const fill = Math.min(1, Math.max(0, total / goal.amount));
+  const late = !!goal.month && goal.month < nowMonth && !reached; // AC-20.4
+  const monthsLeft = goal.month && !late ? monthsBetween(nowMonth, goal.month) + 1 : null; // AC-20.3: this month and the goal month count
+  const perMonth = monthsLeft && !reached ? Math.ceil(left / monthsLeft / 100) * 100 : null; // whole kronor, rounded up
+  return {pct, fill, left, reached, late, monthsLeft, perMonth};
 }
 
 /* ---------- recurring transactions (v1.9 FR-17) ---------- */
@@ -371,7 +402,7 @@ function totals(txs) { // FR-4: balance = income − expenses; savings shown sep
 function yearOverview(txs, endMonth) {
   const months = [], idx = new Map(), start = shiftMonth(endMonth, -11), prevStart = shiftMonth(endMonth, -23);
   for (let i = 0; i < 12; i++) { const m = shiftMonth(start, i); idx.set(m, i); months.push({month: m, income: 0, expense: 0, saving: 0}); }
-  const cats = new Map(), cat = (t) => { const k = t.type + ' ' + t.category;
+  const cats = new Map(), cat = (t) => { const k = t.type + '\u0000' + t.category;
     if (!cats.has(k)) cats.set(k, {type: t.type, category: t.category, total: 0, prevTotal: 0}); return cats.get(k); };
   const inYear = [];
   for (const t of txs) {
@@ -403,11 +434,11 @@ const ownerName = (owner, settings, account) => owner === 'p1' || owner === 'p2'
   : owner === 'savings' ? `Sparande (${account || '?'})` : 'Gemensamt';
 
 function budgetRows(txs, budgets) { // FR-5 + FR-6
-  const spent = {};
-  for (const t of txs) if (t.type === 'expense') spent[t.category] = (spent[t.category] || 0) + t.amount;
-  const cats = new Set([...Object.keys(spent), ...Object.keys(budgets).filter(c => budgets[c] > 0)]);
+  const spent = new Map();
+  for (const t of txs) if (t.type === 'expense') spent.set(t.category, (spent.get(t.category) || 0) + t.amount);
+  const cats = new Set([...spent.keys(), ...Object.keys(budgets).filter(c => own(budgets, c) > 0)]);
   const rows = [...cats].map(c => {
-    const s = spent[c] || 0, b = budgets[c] || 0, ratio = b ? s / b : null;
+    const s = spent.get(c) || 0, b = own(budgets, c) || 0, ratio = b ? s / b : null;
     const status = !b ? 'none' : s > b ? 'over' : ratio >= CAUTION_RATIO ? 'caution' : 'ok';
     return {category: c, spent: s, budget: b, fill: ratio === null ? null : Math.min(1, ratio), over: b ? Math.max(0, s - b) : 0, status};
   });
@@ -432,7 +463,7 @@ function toCsv(txs, settings = defaultSettings()) {
   ].join(';'))].join('\n');
 }
 
-const HK = {yearOverview, DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
+const HK = {yearOverview, goalStatus, GOAL_MAX, own, put, DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv,
   editCategories, SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};
