@@ -367,6 +367,27 @@ function totals(txs) { // FR-4: balance = income − expenses; savings shown sep
 
 // AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
 // so p1 + p2 always equals totals().balance. Savings do not count (FR-4).
+// v1.11 FR-19: the 12 months up to and including endMonth, plus per-category totals vs the 12 months before
+function yearOverview(txs, endMonth) {
+  const months = [], idx = new Map(), start = shiftMonth(endMonth, -11), prevStart = shiftMonth(endMonth, -23);
+  for (let i = 0; i < 12; i++) { const m = shiftMonth(start, i); idx.set(m, i); months.push({month: m, income: 0, expense: 0, saving: 0}); }
+  const cats = new Map(), cat = (t) => { const k = t.type + ' ' + t.category;
+    if (!cats.has(k)) cats.set(k, {type: t.type, category: t.category, total: 0, prevTotal: 0}); return cats.get(k); };
+  const inYear = [];
+  for (const t of txs) {
+    if (t.deleted) continue;
+    const m = t.date.slice(0, 7);
+    if (idx.has(m)) {
+      inYear.push(t); months[idx.get(m)][t.type] += t.amount; // AC-19.1: expense includes paid-from-savings, as FR-4
+      if (t.type !== 'saving') cat(t).total += t.amount;
+    } else if (m >= prevStart && m < start && t.type !== 'saving') cat(t).prevTotal += t.amount;
+  }
+  const categories = [...cats.values()].filter(c => c.total > 0).map(c => ({...c, avg: Math.round(c.total / 12), // AC-19.3
+    change: c.prevTotal > 0 ? Math.round((c.total - c.prevTotal) / c.prevTotal * 100) : null}))
+    .sort((a, b) => b.total - a.total || a.category.localeCompare(b.category, 'sv-SE'));
+  return {start, end: endMonth, months, categories, totals: totals(inYear), empty: !inYear.length}; // AC-19.2, AC-19.4
+}
+
 const ownerOf = t => OWNERS.includes(t.owner) ? t.owner : 'shared';
 function personTotals(txs) {
   const own = {p1: 0, p2: 0}; let shared = 0;
@@ -411,7 +432,7 @@ function toCsv(txs, settings = defaultSettings()) {
   ].join(';'))].join('\n');
 }
 
-const HK = {DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
+const HK = {yearOverview, DEFAULT_CATEGORIES, TYPES, OWNERS, ownerOf, ownerName, personTotals, ValidationError, parseAmount, formatMoney, centsToInput, ymd, validDate, validMonth,
   currentMonth, shiftMonth, defaultSettings, settingsFrom, validateTransaction, addCategory, parseBudgets,
   inMonth, sortNewestFirst, totals, budgetRows, savingsOverview, editAccounts, filterList, toCsv,
   editCategories, SETTINGS_MAX, fitSettings, REC_MAX, REC_NOTE_MAX, recurringId, nextDue, tplDay, recurringProblem, dueRecurring, addRecurring, updateRecurring, removeRecurring};

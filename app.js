@@ -113,7 +113,7 @@ function render() {
   }
   setOwner(ownerChosen ? owner : D.me || 'p1');
   renderSavings();
-  renderCats(); renderList(mt); renderBudgets(mt); renderAccounts(); renderRecurring(); renderHousehold(); setStatus();
+  renderCats(); renderList(mt); renderBudgets(mt); renderYear(); renderAccounts(); renderRecurring(); renderHousehold(); setStatus();
 }
 
 function renderCats() {
@@ -298,6 +298,73 @@ $('#next').onclick = () => { month = HK.shiftMonth(month, 1); render(); };
 $('#today').onclick = () => { month = HK.currentMonth(); render(); };
 $('#q').oninput = () => renderList();
 $('#fcat').onchange = () => renderList();
+
+/* ---------- v1.11 FR-19 Året (year overview) ---------- */
+let yearSel = null, yearAll = {expense: false, income: false}, Y = null;
+const kr = c => Math.round(c / 100).toLocaleString(L) + ' kr'; // whole kronor in the year view
+const monShort = m => new Date(m + '-01T00:00').toLocaleDateString(L, {month: 'short'}).replace('.', '');
+const monLong = m => { const s = new Date(m + '-01T00:00').toLocaleDateString(L, {month: 'long', year: 'numeric'}); return s.charAt(0).toUpperCase() + s.slice(1); };
+function niceStep(max) { // ~3 gridlines on round numbers
+  const raw = max / 3, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+const axisKr = c => { const k = c / 100; return k >= 1000 ? (k / 1000).toLocaleString(L) + ' tkr' : k.toLocaleString(L); };
+function barPath(x, base, w, h) { // 4px-style rounded data end, flat on the baseline
+  const r = Math.min(2, h, w / 2), t = base - h;
+  return `M${x},${base}V${t + r}Q${x},${t} ${x + r},${t}H${x + w - r}Q${x + w},${t} ${x + w},${t + r}V${base}Z`;
+}
+function yearRead(i) { // AC-19.1: the amounts of one month
+  const m = Y.months[i];
+  $('#yread').innerHTML = `<b>${esc(monLong(m.month))}</b><br><span class="yleg" style="display:inline"><i class="yi"></i></span>Inkomster ${esc(money(m.income))} · <span class="yleg" style="display:inline"><i class="ye"></i></span>Utgifter ${esc(money(m.expense))} · <span class="yleg" style="display:inline"><i class="ys"></i></span>Sparat ${esc(money(m.saving))}`;
+  document.querySelectorAll('#ysvg .bg').forEach((r, j) => r.setAttribute('class', 'bg' + (j === 11 ? ' sel' : j === i ? ' hov' : '')));
+}
+function yearTable(kind, title) {
+  const rows = Y.categories.filter(c => c.type === kind);
+  if (!rows.length) return '';
+  const shown = yearAll[kind] ? rows : rows.slice(0, 8);
+  const ch = c => c.change === null ? 'ny' : c.change > 0 ? `▲ ${c.change} %` : c.change < 0 ? `▼ ${-c.change} %` : '±0 %';
+  return `<table class="ytab"><caption>${title}</caption>
+    <thead><tr><th scope="col">Kategori</th><th scope="col">Totalt</th><th scope="col">Snitt/mån</th><th scope="col">Förändring</th></tr></thead><tbody>${
+    shown.map(c => `<tr><td>${esc(c.category)}</td><td>${esc(kr(c.total))}</td><td>${esc(kr(c.avg))}</td><td title="${c.prevTotal ? 'Året innan: ' + esc(kr(c.prevTotal)) : 'Inget året innan'}">${ch(c)}</td></tr>`).join('')}</tbody></table>${
+    rows.length > 8 ? `<button type="button" class="link" data-yall="${kind}">${yearAll[kind] ? 'Visa färre' : `Visa alla (${rows.length})`}</button>` : ''}`;
+}
+function renderYear() {
+  if (Y && Y.end !== month) yearSel = null; // the month switcher moved: highlight the selected month again
+  Y = HK.yearOverview(visibleTx(), month);
+  const box = $('#year'), fy = document.activeElement?.closest?.('#year [data-yi]')?.dataset.yi, span = `${monShort(Y.start)} ${Y.start.slice(0, 4)}–${monShort(Y.end)} ${Y.end.slice(0, 4)}`;
+  if (Y.empty) { box.innerHTML = `<p class="small" style="margin:0">Inga poster ${esc(span)}.</p>`; return; } // AC-19.4
+  const W = 300, H = 150, left = 40, top = 8, bottom = 18, base = H - bottom, gw = (W - left) / 12, bw = 5, gap = 2;
+  const max = Math.max(100, ...Y.months.flatMap(m => [m.income, m.expense, m.saving]));
+  const step = niceStep(max), ymax = Math.ceil(max / step) * step, sy = v => v / ymax * (base - top);
+  let g = '';
+  for (let v = 0; v <= ymax; v += step) { const y = base - sy(v); g += `<line class="gl" x1="${left}" x2="${W}" y1="${y}" y2="${y}"/><text x="${left - 4}" y="${y + 3}" text-anchor="end">${esc(axisKr(v))}</text>`; }
+  Y.months.forEach((m, i) => {
+    const x0 = left + i * gw, bx = x0 + (gw - (3 * bw + 2 * gap)) / 2;
+    const bars = [['yi', m.income], ['ye', m.expense], ['ys', m.saving]].map(([c, v], k) => v > 0 ? `<path class="${c}" d="${barPath(bx + k * (bw + gap), base, bw, Math.max(1, sy(v)))}"/>` : '').join('');
+    g += `<g tabindex="0" data-yi="${i}" role="listitem" aria-label="${esc(monLong(m.month))}: inkomster ${esc(money(m.income))}, utgifter ${esc(money(m.expense))}, sparat ${esc(money(m.saving))}">
+      <rect class="bg${i === 11 ? ' sel' : ''}" x="${x0 + 0.5}" y="${top - 4}" width="${gw - 1}" height="${base - top + 4}" rx="3"/>${bars}
+      <text x="${x0 + gw / 2}" y="${H - 5}" text-anchor="middle"${i === 11 ? ' class="cur"' : ''}>${esc(monShort(m.month))}</text>
+      <rect class="hit" x="${x0}" y="0" width="${gw}" height="${H}"/></g>`;
+  });
+  g += `<line class="gl" x1="${left}" x2="${W}" y1="${base}" y2="${base}" style="stroke:var(--mute)"/>`;
+  const T = Y.totals;
+  box.innerHTML = `<p class="small" style="margin:0 0 6px">${esc(span)}</p>
+    <div class="yleg" aria-hidden="true"><span><i class="yi"></i>Inkomster</span><span><i class="ye"></i>Utgifter</span><span><i class="ys"></i>Sparat</span></div>
+    <svg id="ysvg" viewBox="0 0 ${W} ${H}" role="list" aria-label="Inkomster, utgifter och sparande per månad, ${esc(span)}">${g}</svg>
+    <div class="yread" id="yread" aria-live="polite"></div>
+    <div class="ytot"><span>Inkomster</span><span>${esc(money(T.income))}</span><span>Utgifter</span><span>${esc(money(T.expense))}</span>
+      <span>Sparat</span><span>${esc(money(T.saving))}</span><span><b>Saldo</b></span><span><b>${esc(money(T.balance))}</b></span></div>
+    ${yearTable('expense', 'Utgifter per kategori')}${yearTable('income', 'Inkomster per kategori')}`;
+  yearRead(yearSel ?? 11);
+  if (fy !== undefined) box.querySelector(`[data-yi="${fy}"]`)?.focus(); // keep keyboard focus across re-renders
+}
+$('#year').addEventListener('pointerover', e => { const gr = e.target.closest('[data-yi]'); if (gr) yearRead(+gr.dataset.yi); });
+$('#year').addEventListener('focusin', e => { const gr = e.target.closest('[data-yi]'); if (gr) yearRead(+gr.dataset.yi); });
+$('#year').addEventListener('pointerleave', () => { if (Y && !Y.empty) yearRead(yearSel ?? 11); });
+$('#year').onclick = e => {
+  const gr = e.target.closest('[data-yi]'); if (gr) { yearSel = +gr.dataset.yi; yearRead(yearSel); return; } // tap keeps it shown
+  const a = e.target.closest('[data-yall]'); if (a) { yearAll[a.dataset.yall] = !yearAll[a.dataset.yall]; renderYear(); $(`#year [data-yall=${a.dataset.yall}]`)?.focus(); }
+};
 
 /* ---------- FR-6 budgets editing ---------- */
 $('#bedit').onclick = () => { editBud = true; renderBudgets(); };

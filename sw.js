@@ -1,5 +1,5 @@
 // Offline support: cache the app shell; bump VERSION whenever a file changes.
-const VERSION = 'hemkassan-1.10.0';
+const VERSION = 'hemkassan-1.11.0';
 const FILES = ['./', 'index.html', 'config.js', 'core.js', 'sync.js', 'import.js', 'app.js', 'vendor/supabase.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

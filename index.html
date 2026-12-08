@@ -20,7 +20,8 @@
 --bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--mute:light-dark(#5b6b80,#93a6bb);
 --line:light-dark(#dde6ee,#1f3248);--card:light-dark(#f4f8fb,#102033);
 --sky:#4fb3e8;--band:light-dark(#4fb3e8,#123250);--bandink:light-dark(#10223a,#e8f1f8);
---over:#ff7a1a;--warn:light-dark(#c98a00,#f5c04a);--ok:light-dark(#1d7fb8,#4fb3e8);--inc:light-dark(#127a52,#4fd39a)}
+--over:#ff7a1a;--warn:light-dark(#c98a00,#f5c04a);--ok:light-dark(#1d7fb8,#4fb3e8);--inc:light-dark(#127a52,#4fd39a);
+--yi:light-dark(#008a17,#0aac23);--ye:light-dark(#ee7fac,#e24d8b);--ys:light-dark(#257de0,#338ced)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;overflow-x:clip}
 h1,h2,.big{font-family:ui-rounded,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
@@ -75,6 +76,16 @@ ul.tx{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .tx .a.in{color:var(--inc)}
 .tx .x{border:0;background:transparent;color:var(--mute);font-size:20px}
 .bud{margin-bottom:12px}
+.yleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;margin:0 0 6px}.yleg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.yi{fill:var(--yi);background:var(--yi)}.ye{fill:var(--ye);background:var(--ye)}.ys{fill:var(--ys);background:var(--ys)}
+#ysvg{display:block;width:100%;height:auto;touch-action:manipulation}#ysvg text{fill:var(--mute);font-size:10px}#ysvg .gl{stroke:var(--line);stroke-width:1}
+#ysvg .bg{fill:transparent}#ysvg .bg.sel{fill:var(--line)}#ysvg .bg.hov{fill:var(--line);opacity:.5}#ysvg .hit{fill:transparent;cursor:pointer}#ysvg g:focus{outline:none}#ysvg g:focus-visible .hit{stroke:var(--ok);stroke-width:1.5}
+#ysvg text.cur{fill:var(--ink);font-weight:700}
+.yread{font-size:13px;min-height:2.6em;margin:4px 0 10px;font-variant-numeric:tabular-nums}
+.ytot{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-size:14px;margin-bottom:12px;font-variant-numeric:tabular-nums}.ytot span:nth-child(even){text-align:right}
+.ytab{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.ytab th,.ytab td{padding:5px 0 5px 6px;text-align:right;border-bottom:1px solid var(--line)}.ytab th,.ytab td{white-space:nowrap}.ytab th:first-child,.ytab td:first-child{text-align:left;padding-left:0;white-space:normal;overflow-wrap:anywhere;width:99%}
+.ytab thead th{font-weight:600;color:var(--mute);font-size:12px}.ytab caption{text-align:left;font-weight:700;padding:10px 0 2px}
 .bud .h{display:flex;justify-content:space-between;gap:8px;font-size:15px}
 .bud .h span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:4px}
@@ -255,6 +266,11 @@ button.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--o
       <div id="budgets"></div>
     </section>
 
+    <section class="card" id="yearcard"><!-- v1.11 FR-19 -->
+      <h2>Året</h2>
+      <div id="year"></div>
+    </section>
+
     <section class="card" id="impcard"><!-- v1.7 FR-16 -->
       <h2>Importera från banken</h2>
       <p class="small" style="margin-top:0">Exportera kontohändelser från Swedbank eller Nordea som Excel (.xlsx) eller CSV och välj filen här. Du granskar allt innan något sparas.</p>
@@ -325,11 +341,11 @@ setTimeout(function () {
     document.getElementById('bootfail').hidden = false;
 }, 6000);
 </script>
-<script src="vendor/supabase.js?v=1.10.0"></script>
-<script src="config.js?v=1.10.0"></script>
-<script src="core.js?v=1.10.0"></script>
-<script src="sync.js?v=1.10.0"></script>
-<script src="import.js?v=1.10.0"></script>
-<script src="app.js?v=1.10.0"></script>
+<script src="vendor/supabase.js?v=1.11.0"></script>
+<script src="config.js?v=1.11.0"></script>
+<script src="core.js?v=1.11.0"></script>
+<script src="sync.js?v=1.11.0"></script>
+<script src="import.js?v=1.11.0"></script>
+<script src="app.js?v=1.11.0"></script>
 </body>
 </html>
