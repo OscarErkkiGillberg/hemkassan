@@ -36,10 +36,14 @@ function mergeRemote(txs, pending, rows) {
     const remote = fromRow(r), local = out[remote.id];
     if (local && pending.includes(remote.id) && ms(local.updatedAt) >= ms(remote.updatedAt)) continue;
     if (local && ms(local.updatedAt) > ms(remote.updatedAt)) continue;
-    if (!local || JSON.stringify(local) !== JSON.stringify(remote)) { out[remote.id] = remote; changed = true; }
+    if (!local || !sameTx(local, remote)) { out[remote.id] = remote; changed = true; }
   }
   return {txs: out, changed};
 }
+// v1.13.1: compare field by field, so our own rows echoed back (same values, other key order) are not "changed"
+const TX_FIELDS = ['id', 'date', 'type', 'amount', 'category', 'note', 'createdAt', 'updatedAt', 'owner', 'account'];
+const sameTx = (a, b) => TX_FIELDS.every(k => (a[k] ?? null) === (b[k] ?? null)) && !!a.deleted === !!b.deleted
+  && Object.keys(a).every(k => k === 'deleted' || TX_FIELDS.includes(k));
 
 // After a successful push: drop from pending only what was sent unchanged.
 function afterPush(pending, sent, txs) {
@@ -71,7 +75,7 @@ function migrateLocal(old, HK, now = Date.now()) {
   const settings = old.settings ? HK.settingsFrom(old.settings) : null;
   const txs = (Array.isArray(old.txs) ? old.txs : [])
     .filter(t => t && !t.deleted && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) && HK.validDate(t.date)
-      && (HK.TX_TYPES || HK.TYPES).includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
+      && HK.TX_TYPES.includes(t.type) && Number.isSafeInteger(t.amount) && t.amount > 0
       && typeof t.category === 'string' && t.category.length >= 1 && t.category.length <= 30)
     .map(t => ({id: t.id, date: t.date, type: t.type, amount: t.amount, category: t.category,
       note: String(t.note || '').slice(0, 120), createdAt: t.createdAt && ms(t.createdAt) ? new Date(t.createdAt).toISOString() : new Date(now).toISOString(),

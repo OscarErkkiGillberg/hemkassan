@@ -13,8 +13,9 @@ const V1 = 'hemkassan.v1', V1_BACKUP = 'hemkassan.v1.backup', V2 = 'hemkassan.v2
    State. TXM = id -> transaction (including deleted markers in cloud mode).
    ===================================================================== */
 let S = HK.defaultSettings(), TXM = {};
-let D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(),
-         pending: [], pendingSettings: false, cursor: null};
+const emptyD = () => ({userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(),
+  pending: [], pendingSettings: false, cursor: null}); // one definition for start, user switch and logout
+let D = emptyD();
 let storageOk = true;
 
 function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
@@ -96,12 +97,13 @@ const money = c => HK.formatMoney(c); // always kr (v1.3.2)
 const signed = c => (c > 0 ? '+' : '') + money(c); // v1.6: savings can go down
 const monthTx = () => HK.inMonth(visibleTx(), month);
 
+let renderedNow = null; // the real current month at the last render (goal lines depend on it)
 function render() {
   if ($('#appview').hidden) return;
-  const [y, m] = month.split('-').map(Number);
-  const ml = new Date(y, m - 1, 1).toLocaleDateString(L, {month: 'long', year: 'numeric'});
-  $('#mlabel').textContent = ml.charAt(0).toUpperCase() + ml.slice(1); // FR-3
-  const mt = monthTx(), T = HK.totals(mt); // FR-4 (unfiltered, FR-8)
+  renderedNow = HK.currentMonth();
+  $('#mlabel').textContent = monLong(month); // FR-3
+  const vis = visibleTx(), mt = HK.inMonth(vis, month), T = HK.totals(mt); // FR-4 (unfiltered, FR-8); vis once per render
+  const sav = HK.savingsOverview(vis, S, month);
   $('#bal').textContent = money(T.balance); $('#bal').classList.toggle('neg', T.balance < 0); // AC-4.1
   $('#inc').textContent = money(T.income); $('#exp').textContent = money(T.expense);
   const P = HK.personTotals(mt); // AC-15.2
@@ -112,8 +114,8 @@ function render() {
     $(`#impwho option[value=${k}]`).textContent = S.people[k];
   }
   setOwner(ownerChosen ? owner : D.me || 'p1');
-  renderSavings();
-  renderCats(); renderList(mt); renderBudgets(mt); renderYear(); renderAccounts(); renderRecurring(); renderHousehold(); setStatus();
+  renderSavings(sav);
+  renderCats(); renderList(mt); renderBudgets(mt); renderYear(vis); renderAccounts(vis, sav); renderRecurring(); renderHousehold(); setStatus();
 }
 
 function renderCats() {
@@ -162,13 +164,12 @@ function renderBudgets(mt = monthTx()) { // FR-5 + FR-6
 
 /* ---------- v1.4 savings accounts (AC-13.1, AC-13.5, FR-14) ---------- */
 let editAcc = false;
-function renderSavings() {
-  const o = HK.savingsOverview(visibleTx(), S, month);
+function renderSavings(o = HK.savingsOverview(visibleTx(), S, month)) {
   $('#savsum').textContent = `totalt ${money(o.total)} · ${signed(o.month)} denna månad`;
   $('#accs').innerHTML = o.accounts.map(a => `<div class="acc"><div class="an">${esc(a.name)}</div>
     <div class="at">${esc(money(a.total))}</div><div class="am">${a.month ? esc(signed(a.month)) + ' denna månad' : 'inget denna månad'}</div></div>`).join('');
 }
-function renderAccounts() {
+function renderAccounts(vis = visibleTx(), o = null) {
   const box = $('#accounts');
   if (editAcc) {
     if (box.querySelector('#asave')) return; // keep what the user is typing when a sync arrives
@@ -180,8 +181,9 @@ function renderAccounts() {
       <div class="acts"><button class="pri" id="asave" type="button">Spara</button><button id="acancel" type="button">Avbryt</button></div>`;
     return;
   }
-  const o = HK.savingsOverview(visibleTx(), S, month), now = HK.currentMonth();
-  const today = HK.savingsOverview(visibleTx(), S, now).accounts; // v1.12 AC-20.2: goals use the total today
+  o = o || HK.savingsOverview(vis, S, month);
+  const now = HK.currentMonth(), anyGoal = Object.keys(S.goals || {}).length > 0;
+  const today = !anyGoal ? [] : now === month ? o.accounts : HK.savingsOverview(vis, S, now).accounts; // v1.12 AC-20.2: goals use the total today
   box.innerHTML = o.accounts.map(a => `<div class="arow"><span>${esc(a.name)}</span><span>${esc(money(a.total))}</span></div>${
     HK.own(S.goals, a.name) ? goalHtml(a.name, HK.own(S.goals, a.name), (today.find(t => t.name === a.name) || {total: 0}).total, now) : ''}`).join('');
 }
@@ -343,9 +345,9 @@ function yearTable(kind, title) {
     shown.map(c => `<tr><td>${esc(c.category)}</td><td>${esc(kr(c.total))}</td><td>${esc(kr(c.avg))}</td><td title="${c.prevTotal ? 'Året innan: ' + esc(kr(c.prevTotal)) : 'Inget året innan'}">${ch(c)}</td></tr>`).join('')}</tbody></table>${
     rows.length > 8 ? `<button type="button" class="link" data-yall="${kind}">${yearAll[kind] ? 'Visa färre' : `Visa alla (${rows.length})`}</button>` : ''}`;
 }
-function renderYear() {
+function renderYear(vis = visibleTx()) {
   if (Y && Y.end !== month) yearSel = null; // the month switcher moved: highlight the selected month again
-  Y = HK.yearOverview(visibleTx(), month);
+  Y = HK.yearOverview(vis, month);
   const box = $('#year'), fy = document.activeElement?.closest?.('#year [data-yi]')?.dataset.yi, span = `${monShort(Y.start)} ${Y.start.slice(0, 4)}–${monShort(Y.end)} ${Y.end.slice(0, 4)}`;
   if (Y.empty) { box.innerHTML = `<p class="small" style="margin:0">Inga poster ${esc(span)}.</p>`; return; } // AC-19.4
   const W = 300, H = 150, left = 40, top = 8, bottom = 18, base = H - bottom, gw = (W - left) / 12, bw = 5, gap = 2;
@@ -697,7 +699,7 @@ $('#hhjoin').onclick = async () => {
 async function enter(user) {
   if (D.userId && D.userId !== user.id) { // someone else used this device before: start clean
     S = HK.defaultSettings(); TXM = {};
-    D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+    D = emptyD();
   }
   D.userId = user.id; D.email = user.email || D.email; saveLocal();
   if (D.household) { openApp(); return; }
@@ -726,7 +728,7 @@ $('#logout').onclick = $('#setuplogout').onclick = async () => { // AC-11.4
   await sb.auth.signOut({scope: 'local'}).catch(() => {});
   localStorage.removeItem(V2);
   S = HK.defaultSettings(); TXM = {}; ownerChosen = false;
-  D = {userId: null, email: '', household: null, members: 0, me: 'p1', settingsAt: new Date(0).toISOString(), pending: [], pendingSettings: false, cursor: null};
+  D = emptyD();
   setAuthMode('login'); show('authview');
 };
 $('#hhrename').onclick = async () => {
@@ -747,7 +749,8 @@ async function sync() {
   if (syncing) { syncAgain = true; return; }
   if (!navigator.onLine) { syncState = 'offline'; setStatus(); return; }
   syncing = true; syncState = 'syncing'; setStatus();
-  const hid = D.household.id;
+  const hid = D.household.id, S0 = S, hh0 = JSON.stringify([D.household, D.members, D.me]);
+  let dirty = false, cursorMoved = false; // dirty = something to show; cursorMoved = only the local copy needs saving
   try {
     // 1. push this device's changes
     D.pending = D.pending.filter(id => TXM[id]);
@@ -756,7 +759,7 @@ async function sync() {
       const {error} = await sb.rpc('push_transactions', {p_rows: batch.map(SYNC.toRow)});
       if (error) throw error;
       const before = D.pending.length;
-      D.pending = SYNC.afterPush(D.pending, batch, TXM); saveLocal();
+      D.pending = SYNC.afterPush(D.pending, batch, TXM); saveLocal(); dirty = true; // the status note changes
       if (D.pending.length >= before) break; // everything left changed meanwhile; next round sends it
     }
     if (D.pendingSettings) {
@@ -764,6 +767,7 @@ async function sync() {
       const {error} = await sb.rpc('push_settings', {p_settings: S, p_updated_at: at});
       if (error) throw error;
       if (D.settingsAt === at) D.pendingSettings = false;
+      dirty = true;
     }
     // 2. pull the household (settings, name, members)
     const {data: h, error: he} = await sb.from('households').select('*').eq('id', hid).maybeSingle();
@@ -774,28 +778,35 @@ async function sync() {
     if (me) throw me;
     adoptHousehold(h, mem && mem.length ? mem : null);
     // 3. pull transactions changed since last time
-    let from = SYNC.pullFrom(D.cursor);
+    let from = SYNC.pullFrom(D.cursor); const c0 = D.cursor;
     for (let page = 0; page < 50; page++) {
       const {data: rows, error} = await sb.from('transactions').select('*').eq('household_id', hid)
         .gte('server_updated_at', from).order('server_updated_at').limit(1000);
       if (error) throw error;
       const m = SYNC.mergeRemote(TXM, D.pending, rows);
       TXM = m.txs; D.cursor = SYNC.nextCursor(D.cursor, rows);
+      if (m.changed) dirty = true;
       if (rows.length < 1000 || rows[rows.length - 1].server_updated_at === from) break;
       from = rows[rows.length - 1].server_updated_at;
     }
-    if (addDueRecurring()) syncAgain = true; // FR-17: only now, when deletes from the other phone are known
+    if (addDueRecurring()) { syncAgain = true; dirty = true; } // FR-17: only now, when deletes from the other phone are known
     adoptOrphans(); // FR-18: an entry saved on the other phone in a category this phone just removed
     if (!D.pending.length) { // AC-11.3 (v1.4.1): everything is confirmed in the cloud -> drop old device copies
       retireOldData();
       try { localStorage.removeItem(V1_BACKUP); } catch (e) {}
     }
-    saveLocal(); syncState = 'synced';
+    if (D.cursor !== c0) cursorMoved = true; // the pull overlaps, so rows come back even when nothing is new
+    if (S !== S0 || JSON.stringify([D.household, D.members, D.me]) !== hh0) dirty = true; // settings, name or members
+    if (HK.currentMonth() !== renderedNow) dirty = true; // a new month began: goal lines (AC-20.3) must update
+    if (dirty || cursorMoved) saveLocal(); // an idle sync writes nothing (v1.13.1)
+    syncState = 'synced';
   } catch (err) {
+    dirty = true; // show the error and anything that arrived before it
     if (isNetErr(err)) syncState = 'offline';
     else { syncState = 'error'; syncErr = SYNC.errorText(err); setTimeout(() => scheduleSync(0), 30000); }
   } finally {
-    syncing = false; render();
+    syncing = false;
+    if (dirty) render(); else setStatus();
     if (syncAgain) { syncAgain = false; scheduleSync(0); }
   }
 }

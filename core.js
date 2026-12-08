@@ -19,6 +19,7 @@ const isSavingsMove = t => t.type === 'saving' || t.type === 'withdrawal';
 const OWNERS = ['p1', 'p2', 'shared', 'savings']; // v1.5 FR-15; savings = expense paid from a savings account (v1.6)
 const DEFAULT_PEOPLE = {p1: 'Oscar', p2: 'Bella'};
 const NOTE_MAX = 120, CATEGORY_MAX = 30, CAUTION_RATIO = 0.8; // AC-6.2
+const blankAmount = s => ['', '0', '0,00', '0.00'].includes(s); // empty or 0 = none (budgets, start balances, goals)
 const GOAL_MAX = 1e11; // v1.12: a billion kronor, in öre
 // v1.12: maps keyed by user-chosen names (budgets, savingsStart, goals). Read only own keys and write with
 // defineProperty, so names like "constructor" or "__proto__" are ordinary keys.
@@ -196,7 +197,7 @@ function parseBudgets(raw, settings) { // FR-6, AC-6.3: empty or 0 = no budget
     if (!settings.categories.expense.includes(cat)) continue;
     if (Number.isSafeInteger(v)) { if (v > 0) put(out, cat, v); continue; }
     const s = String(v ?? '').trim();
-    if (['', '0', '0,00', '0.00'].includes(s)) continue;
+    if (blankAmount(s)) continue;
     const c = parseAmount(s);
     if (c === null) throw new ValidationError('Budget måste vara ett positivt belopp (eller tomt).');
     put(out, cat, c);
@@ -245,7 +246,7 @@ function editAccounts(settings, txs, rows, nowMonth) {
     seen.add(k); kept.push(name);
     if (r.orig && r.orig !== name) renames[r.orig] = name;
     const raw = String(r.start ?? '').trim();
-    if (!['', '0', '0,00', '0.00'].includes(raw)) {
+    if (!blankAmount(raw)) {
       const amount = parseAmount(raw);
       if (amount === null) throw new ValidationError(`Startsaldot för ${name} måste vara ett positivt belopp (eller tomt).`);
       const prev = r.orig ? own(settings.savingsStart, r.orig) : null;
@@ -253,7 +254,7 @@ function editAccounts(settings, txs, rows, nowMonth) {
     }
     if ('goal' in r) { // v1.12 AC-20.1: empty or 0 = no goal
       const g = String(r.goal ?? '').trim();
-      if (!['', '0', '0,00', '0.00'].includes(g)) {
+      if (!blankAmount(g)) {
         const amount = parseAmount(g);
         if (amount === null || amount > GOAL_MAX) throw new ValidationError(`Målet för ${name} måste vara ett positivt belopp (eller tomt).`);
         const gm = String(r.goalMonth ?? '').trim();
@@ -398,14 +399,12 @@ function totals(txs) { // FR-4: balance = income − expenses; savings shown sep
     if (t.type === 'income') income += t.amount;
     else if (t.type === 'saving') saving += t.amount;
     else if (t.type === 'withdrawal') withdrawal += t.amount;
-    else { expense += t.amount; if (t.owner === 'savings') fromSavings += t.amount; }
+    else if (t.type === 'expense') { expense += t.amount; if (t.owner === 'savings') fromSavings += t.amount; } // explicit: an unknown type counts nowhere
   }
   // v1.6: expenses paid from savings count in Utgifter but not in Saldo; v1.13: withdrawals raise Saldo (AC-21.3)
   return {income, expense, saving, fromSavings, withdrawal, balance: income - (expense - fromSavings) + withdrawal};
 }
 
-// AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
-// so p1 + p2 always equals totals().balance. Savings do not count (FR-4).
 // v1.11 FR-19: the 12 months up to and including endMonth, plus per-category totals vs the 12 months before
 function yearOverview(txs, endMonth) {
   const months = [], idx = new Map(), start = shiftMonth(endMonth, -11), prevStart = shiftMonth(endMonth, -23);
@@ -428,12 +427,15 @@ function yearOverview(txs, endMonth) {
   return {start, end: endMonth, months, categories, totals: totals(inYear), empty: !inYear.length}; // AC-19.2, AC-19.4
 }
 
+// AC-15.2 / AC-15.3: personal saldo. Shared income/expenses are split 50/50, the odd öre goes to p1,
+// so p1 + p2 always equals totals().balance. Savings do not count (FR-4).
 const ownerOf = t => OWNERS.includes(t.owner) ? t.owner : 'shared';
 function personTotals(txs) {
   const own = {p1: 0, p2: 0}; let shared = 0;
   for (const t of txs) {
-    if (t.type === 'saving' || t.owner === 'savings') continue; // v1.6: paid from savings, not from a person
-    const v = t.type === 'income' || t.type === 'withdrawal' ? t.amount : -t.amount, o = ownerOf(t); // v1.13 AC-21.3
+    if (t.owner === 'savings') continue; // v1.6: paid from savings, not from a person
+    const v = t.type === 'income' || t.type === 'withdrawal' ? t.amount : t.type === 'expense' ? -t.amount : 0, o = ownerOf(t); // v1.13 AC-21.3
+    if (!v) continue; // savings deposits (and any unknown type) don't change a saldo
     if (o === 'shared') shared += v; else own[o] += v;
   }
   const half = Math.trunc(shared / 2), rest = shared - half; // rest has the odd öre, same sign as shared
